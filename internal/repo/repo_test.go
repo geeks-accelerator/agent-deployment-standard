@@ -1,0 +1,122 @@
+package repo
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParseRemote(t *testing.T) {
+	cases := map[string]string{
+		"git@github.com:example-org/alpha.git":        "example-org/alpha",
+		"https://github.com/example-org/alpha.git":    "example-org/alpha",
+		"https://github.com/example-org/alpha":        "example-org/alpha",
+		"https://token@github.com/example-org/alpha/": "example-org/alpha",
+		"ssh://git@github.com/Example-Org/Alpha.git":  "Example-Org/Alpha",
+		"git@github-work:example-org/alpha.git":       "example-org/alpha",
+		"git@github.com-work:example-org/alpha.git":   "example-org/alpha",
+		"ssh://git@github-work/example-org/alpha.git": "example-org/alpha",
+		"git@gitlab.com:example-org/alpha.git":        "",
+		"git@githubber:example-org/alpha.git":         "",
+		"https://github.com/example-org/alpha/extra":  "",
+		"": "",
+	}
+	for in, want := range cases {
+		if got := ParseRemote(in); got != want {
+			t.Errorf("ParseRemote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// write creates files under root; a trailing slash makes a directory.
+func write(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if strings.HasSuffix(name, "/") {
+			if err := os.MkdirAll(p, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+const gitConfig = "[core]\n\tbare = false\n[remote \"upstream\"]\n\turl = git@github.com:other/fork.git\n[remote \"origin\"]\n\turl = git@github.com:example-org/alpha.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+
+func TestScan(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		".git/config":                   gitConfig,
+		".railway/railway.ts":           "",
+		"site/railway.toml":             "",
+		"supabase/config.toml":          "",
+		".github/dependabot.yml":        "",
+		".github/workflows/ci.yml":      "",
+		".github/workflows/notes.md":    "",
+		"SECURITY.md":                   "",
+		"LICENSE":                       "",
+		"node_modules/pkg/railway.json": "", // skipped directory
+		"a/b/c/railway.json":            "", // too deep
+		"nested/.git/config":            gitConfig,
+		"nested/railway.json":           "", // belongs to the nested repo
+	})
+	r, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Remote != "example-org/alpha" {
+		t.Errorf("remote = %q, want origin's", r.Remote)
+	}
+	var formats []string
+	for _, c := range r.RailwayConfig {
+		formats = append(formats, c.Path+"="+c.Format)
+	}
+	if got := strings.Join(formats, " "); got != ".railway/railway.ts=railway.ts site/railway.toml=railway.toml" {
+		t.Errorf("railway config = %s", got)
+	}
+	if len(r.SupabaseConfig) != 1 || r.Dependabot != ".github/dependabot.yml" || len(r.Workflows) != 1 || !r.SecurityPolicy || !r.License {
+		t.Errorf("repo = %+v", r)
+	}
+}
+
+func TestScanWorktree(t *testing.T) {
+	root := t.TempDir()
+	main := filepath.Join(root, "main")
+	wt := filepath.Join(root, "wt")
+	write(t, main, map[string]string{".git/config": gitConfig, ".git/worktrees/wt/commondir": "../..\n"})
+	write(t, wt, map[string]string{".git": "gitdir: " + filepath.Join(main, ".git/worktrees/wt") + "\n"})
+	r, err := Scan(wt)
+	if err != nil || r.Remote != "example-org/alpha" {
+		t.Errorf("worktree remote = %q, err = %v", r.Remote, err)
+	}
+}
+
+func TestDiscover(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"one/.git/":              "",
+		"group/two/.git/":        "",
+		"group/three/deep/.git/": "", // three levels down: past the limit
+		"node_modules/x/.git/":   "",
+	})
+	got, err := Discover(root, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rel []string
+	for _, p := range got {
+		r, _ := filepath.Rel(root, p)
+		rel = append(rel, filepath.ToSlash(r))
+	}
+	if strings.Join(rel, " ") != "group/two one" {
+		t.Errorf("Discover = %v", rel)
+	}
+}

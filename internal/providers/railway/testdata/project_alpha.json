@@ -1,0 +1,137 @@
+{
+  "data": {
+    "project": {
+      "id": "p-alpha",
+      "name": "alpha",
+      "environments": {
+        "edges": [
+          {
+            "node": {
+              "id": "env-staging",
+              "name": "staging",
+              "variables": { "edges": [] },
+              "volumeInstances": { "edges": [] },
+              "serviceInstances": { "edges": [] }
+            }
+          },
+          {
+            "node": {
+              "id": "env-prod",
+              "name": "production",
+              "variables": {
+                "edges": [
+                  { "node": { "name": "DATABASE_URL", "serviceId": "svc-web" } },
+                  { "node": { "name": "API_BASE", "serviceId": "svc-web" } },
+                  { "node": { "name": "SHARED_FLAG", "serviceId": null } }
+                ]
+              },
+              "volumeInstances": {
+                "edges": [
+                  { "node": { "id": "vol-db", "mountPath": "/var/lib/postgresql/data", "serviceId": "svc-db", "currentSizeMB": 120.5 } }
+                ]
+              },
+              "serviceInstances": {
+                "edges": [
+                  {
+                    "node": {
+                      "serviceId": "svc-web",
+                      "serviceName": "web",
+                      "builder": "RAILPACK",
+                      "healthcheckPath": "/api/health",
+                      "healthcheckTimeout": 30,
+                      "restartPolicyType": "ON_FAILURE",
+                      "restartPolicyMaxRetries": 10,
+                      "drainingSeconds": 30,
+                      "overlapSeconds": null,
+                      "numReplicas": null,
+                      "watchPatterns": ["**", "!docs/**"],
+                      "startCommand": null,
+                      "railwayConfigFile": null,
+                      "rootDirectory": null,
+                      "sleepApplication": false,
+                      "cronSchedule": null,
+                      "clearanceEffective": false,
+                      "source": { "image": null, "repo": "example-org/alpha" },
+                      "resolvedFileConfig": { "configFile": "/railway.json" },
+                      "domains": {
+                        "serviceDomains": [{ "domain": "alpha-production.up.railway.app" }],
+                        "customDomains": [
+                          { "domain": "alpha.example", "status": { "verified": true, "certificateStatus": "CERTIFICATE_STATUS_TYPE_VALID", "cdnProvider": "DETECTED_CDN_PROVIDER_CLOUDFLARE" } }
+                        ]
+                      },
+                      "activeDeployments": [{ "id": "d-1" }],
+                      "latestDeployment": {
+                        "id": "d-1",
+                        "status": "SUCCESS",
+                        "createdAt": "2026-11-01T10:00:00Z",
+                        "meta": {
+                          "branch": "main",
+                          "commitHash": "abc123",
+                          "commitMessage": "this must not reach the snapshot",
+                          "repo": "example-org/alpha",
+                          "serviceManifest": { "deploy": { "multiRegionConfig": { "us-west2": { "numReplicas": 1 } } } }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "node": {
+                      "serviceId": "svc-db",
+                      "serviceName": "Postgres",
+                      "builder": "RAILPACK",
+                      "healthcheckPath": null,
+                      "healthcheckTimeout": null,
+                      "restartPolicyType": "ALWAYS",
+                      "restartPolicyMaxRetries": 0,
+                      "drainingSeconds": null,
+                      "overlapSeconds": null,
+                      "numReplicas": null,
+                      "watchPatterns": [],
+                      "startCommand": null,
+                      "railwayConfigFile": null,
+                      "rootDirectory": null,
+                      "sleepApplication": null,
+                      "cronSchedule": null,
+                      "clearanceEffective": false,
+                      "source": { "image": "ghcr.io/example/postgres-ssl:18", "repo": null },
+                      "resolvedFileConfig": null,
+                      "domains": { "serviceDomains": [], "customDomains": [] },
+                      "activeDeployments": [{ "id": "d-2" }],
+                      "latestDeployment": { "id": "d-2", "status": "SUCCESS", "createdAt": "2026-10-01T10:00:00Z", "meta": null }
+                    }
+                  },
+                  {
+                    "node": {
+                      "serviceId": "svc-cron",
+                      "serviceName": "nightly",
+                      "builder": "RAILPACK",
+                      "healthcheckPath": null,
+                      "healthcheckTimeout": null,
+                      "restartPolicyType": "NEVER",
+                      "restartPolicyMaxRetries": 0,
+                      "drainingSeconds": null,
+                      "overlapSeconds": null,
+                      "numReplicas": null,
+                      "watchPatterns": [],
+                      "startCommand": "node jobs/nightly.js",
+                      "railwayConfigFile": null,
+                      "rootDirectory": null,
+                      "sleepApplication": false,
+                      "cronSchedule": "0 3 * * *",
+                      "clearanceEffective": false,
+                      "source": { "image": null, "repo": "example-org/alpha" },
+                      "resolvedFileConfig": { "configFile": null },
+                      "domains": { "serviceDomains": [], "customDomains": [] },
+                      "activeDeployments": [],
+                      "latestDeployment": { "id": "d-3", "status": "FAILED", "createdAt": "2026-11-02T03:00:00Z", "meta": { "branch": "main", "repo": "example-org/alpha" } }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -9,11 +9,14 @@ This repo will publish the Agent Deployment Standard (`STANDARD.md`) and its sco
 - `cmd/deployment-audit/`: the command-line tool.
 - `internal/version/`: `Version`. The release workflow checks the tag against it.
 - `internal/guard/`: guard tests that keep the code, the standard and the docs in step. It has no code of its own.
-- Coming in Phase 1:
-  - `internal/providers/railway/`: the transport (the `railway` CLI or a token), queries and collector.
-  - `internal/snapshot/`: one snapshot across providers.
-  - `internal/repo/`: `--repo`.
-  - `internal/classify/`: service kinds.
+- `internal/providers/railway/`: Railway's GraphQL API.
+  - `transport.go`: the one request path, either `railway api` with the CLI login, or HTTP with `RAILWAY_API_TOKEN`. Responses are size-capped.
+  - `queries.go`: every query. Each one reads; none writes.
+  - `collect.go`: builds the `Fleet`. Anything that can't be read becomes a `Problem`, and the items that need it are reported as "not checked".
+  - Tests use the synthetic fixtures in `testdata/`.
+- `internal/repo/`: reads a local clone for its config files and GitHub remote, plus `Discover` for `--repos-under`.
+- `internal/classify/`: service kinds (database, cron, web, worker, utility-image) for STANDARD.md §3.
+- `internal/snapshot/`: joins the providers' data and links each service to its clone. `deployment-audit --snapshot` prints it.
 - Coming later: `internal/rules/`, `internal/report/`, `STANDARD.md`, `docs/adopting.md`.
 
 ## Rules

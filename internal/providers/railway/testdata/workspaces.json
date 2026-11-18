@@ -1,0 +1,21 @@
+{
+  "data": {
+    "me": {
+      "workspaces": [
+        {
+          "id": "ws-1",
+          "name": "Example Workspace",
+          "has2FAEnforcement": false,
+          "projects": {
+            "pageInfo": { "hasNextPage": false },
+            "edges": [
+              { "node": { "id": "p-alpha", "name": "alpha", "deletedAt": null } },
+              { "node": { "id": "p-old", "name": "retired", "deletedAt": "2026-01-01T00:00:00Z" } },
+              { "node": { "id": "p-empty", "name": "empty", "deletedAt": null } }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

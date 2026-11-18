@@ -1,0 +1,126 @@
+package railway
+
+import "time"
+
+// Fleet is everything the collector read for one environment name
+// (usually "production") across every workspace the login can see.
+type Fleet struct {
+	Environment string      `json:"environment"`
+	Workspaces  []Workspace `json:"workspaces"`
+	Projects    []Project   `json:"projects"`
+}
+
+// Workspace is a Railway workspace.
+type Workspace struct {
+	ID                string           `json:"id"`
+	Name              string           `json:"name"`
+	TwoFactorEnforced bool             `json:"twoFactorEnforced"`
+	Policy            *WorkspacePolicy `json:"policy,omitempty"` // nil when it couldn't be read
+}
+
+// WorkspacePolicy holds the workspace guardrails the standard checks.
+type WorkspacePolicy struct {
+	RestrictPublicTCPProxies bool `json:"restrictPublicTcpProxies"`
+}
+
+// Project is a Railway project and its environment of interest.
+type Project struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	WorkspaceID string       `json:"workspaceId"`
+	Environment *Environment `json:"environment,omitempty"` // nil when the project has no such environment
+}
+
+// Environment is one environment of a project.
+type Environment struct {
+	ID       string            `json:"id"`
+	Name     string            `json:"name"`
+	Services []ServiceInstance `json:"services"`
+	Volumes  []Volume          `json:"volumes"`
+}
+
+// ServiceInstance is a service's settings in one environment.
+type ServiceInstance struct {
+	ServiceID string `json:"serviceId"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind,omitempty"` // set by the classifier
+
+	SourceRepo        string `json:"sourceRepo,omitempty"`  // "owner/name" on GitHub
+	SourceImage       string `json:"sourceImage,omitempty"` // a container image
+	RootDirectory     string `json:"rootDirectory,omitempty"`
+	ConfigFile        string `json:"configFile,omitempty"`        // the json/toml config file Railway read for the latest deploy
+	ConfigFileSetting string `json:"configFileSetting,omitempty"` // the dashboard's Config File Path
+
+	Builder                 string   `json:"builder"`
+	WatchPatterns           []string `json:"watchPatterns,omitempty"`
+	StartCommand            string   `json:"startCommand,omitempty"`
+	HealthcheckPath         string   `json:"healthcheckPath,omitempty"`
+	HealthcheckTimeout      *int     `json:"healthcheckTimeout,omitempty"`
+	RestartPolicyType       string   `json:"restartPolicyType"`
+	RestartPolicyMaxRetries int      `json:"restartPolicyMaxRetries"`
+	DrainingSeconds         *int     `json:"drainingSeconds,omitempty"`
+	OverlapSeconds          *int     `json:"overlapSeconds,omitempty"`
+	NumReplicas             *int     `json:"numReplicas,omitempty"`
+	CronSchedule            string   `json:"cronSchedule,omitempty"`
+	SleepApplication        bool     `json:"sleepApplication"`
+	RailwayAuth             bool     `json:"railwayAuth"` // Railway Authentication protects its HTTP domains
+
+	CustomDomains  []CustomDomain `json:"customDomains,omitempty"`
+	ServiceDomains []string       `json:"serviceDomains,omitempty"` // *.up.railway.app
+	TCPProxies     []TCPProxy     `json:"tcpProxies,omitempty"`
+	VariableNames  []string       `json:"variableNames,omitempty"` // names only, never values
+
+	ActiveDeployments int         `json:"activeDeployments"`
+	LatestDeployment  *Deployment `json:"latestDeployment,omitempty"`
+}
+
+// CustomDomain is a custom domain and its verification state on Railway.
+type CustomDomain struct {
+	Domain            string `json:"domain"`
+	Verified          bool   `json:"verified"`
+	CertificateStatus string `json:"certificateStatus,omitempty"`
+	CDNProvider       string `json:"cdnProvider,omitempty"`
+}
+
+// TCPProxy is a public TCP proxy into a service.
+type TCPProxy struct {
+	Domain          string `json:"domain"`
+	ProxyPort       int    `json:"proxyPort"`
+	ApplicationPort int    `json:"applicationPort"`
+}
+
+// Deployment is the subset of a deployment the standard needs. Commit
+// messages are deliberately left out.
+type Deployment struct {
+	ID         string    `json:"id"`
+	Status     string    `json:"status"`
+	CreatedAt  time.Time `json:"createdAt"`
+	Branch     string    `json:"branch,omitempty"`
+	CommitHash string    `json:"commitHash,omitempty"`
+	Repo       string    `json:"repo,omitempty"`
+	Regions    []string  `json:"regions,omitempty"` // from the deploy manifest's multi-region config
+}
+
+// Volume is a volume attached to a service, with its backup schedules.
+type Volume struct {
+	ID              string           `json:"id"`
+	ServiceID       string           `json:"serviceId,omitempty"`
+	MountPath       string           `json:"mountPath"`
+	SizeMB          float64          `json:"sizeMB"`
+	BackupSchedules []BackupSchedule `json:"backupSchedules"`
+}
+
+// BackupSchedule is one backup schedule on a volume.
+type BackupSchedule struct {
+	Kind             string `json:"kind"`
+	Cron             string `json:"cron"`
+	RetentionSeconds *int   `json:"retentionSeconds,omitempty"`
+}
+
+// Problem is something the collector couldn't read. Items that depend on it
+// are reported as "not checked", never as passing.
+type Problem struct {
+	Provider string `json:"provider"`
+	Scope    string `json:"scope"` // e.g. "project alpha", "alpha/web"
+	Message  string `json:"message"`
+}
