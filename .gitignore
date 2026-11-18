@@ -1,0 +1,4 @@
+/deployment-audit
+/dist/
+*.test
+*.out

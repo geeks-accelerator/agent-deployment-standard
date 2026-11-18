@@ -1,0 +1,12 @@
+# The module has no dependencies; GitHub Actions are what can drift unseen.
+# gomod is listed so a dependency added by mistake is noticed (a guard test also fails on one).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
