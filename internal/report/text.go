@@ -137,7 +137,17 @@ func HistoryText(w io.Writer, runs []*audit.Results, entries []history.Entry, pr
 			fixed = append(fixed, e)
 		}
 	}
-	sort.SliceStable(open, func(i, j int) bool { return open[i].OpenSince.Before(*open[j].OpenSince) })
+	rank := map[audit.Level]int{audit.Required: 0, audit.Recommended: 1, audit.Next: 2}
+	sort.SliceStable(open, func(i, j int) bool {
+		a, b := open[i], open[j]
+		if !a.OpenSince.Equal(*b.OpenSince) {
+			return a.OpenSince.Before(*b.OpenSince)
+		}
+		if rank[a.Latest.Level] != rank[b.Latest.Level] {
+			return rank[a.Latest.Level] < rank[b.Latest.Level]
+		}
+		return a.Latest.Status == audit.Fail && b.Latest.Status != audit.Fail
+	})
 	sort.SliceStable(fixed, func(i, j int) bool { return fixed[i].FixedAt.After(*fixed[j].FixedAt) })
 	fmt.Fprintf(w, "\nOpen (%d), oldest first\n", len(open))
 	for _, e := range open {
