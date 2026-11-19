@@ -69,7 +69,7 @@
                           "commitHash": "abc123",
                           "commitMessage": "this must not reach the snapshot",
                           "repo": "example-org/alpha",
-                          "serviceManifest": { "deploy": { "multiRegionConfig": { "us-west2": { "numReplicas": 1 } } } }
+                          "serviceManifest": { "build": { "builder": "DOCKERFILE", "buildEnvironment": "V3", "watchPatterns": ["**", "!docs/**", "!*.md"] }, "deploy": { "restartPolicyType": "ALWAYS", "restartPolicyMaxRetries": null, "healthcheckTimeout": 60, "multiRegionConfig": { "us-west2": { "numReplicas": 1 } } } }
                         }
                       }
                     }

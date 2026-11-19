@@ -23,12 +23,31 @@ type Repo struct {
 	Workflows      []string     `json:"workflows,omitempty"`
 	SecurityPolicy bool         `json:"securityPolicy"`
 	License        bool         `json:"license"`
+	Stub           *Stub        `json:"stub,omitempty"` // the pointer to the standard, when the repo has one
+}
+
+// Stub is a repo's pointer to the Agent Deployment Standard (STANDARD.md,
+// "Adopting the standard in a repo"), with the items the project declines.
+type Stub struct {
+	File     string    `json:"file"`          // relative to the repo root
+	Ref      string    `json:"ref,omitempty"` // the release tag the link pins, or "main"
+	Declines []Decline `json:"declines,omitempty"`
+}
+
+// Decline is one item a project declines in writing. It counts as met.
+type Decline struct {
+	ID      string `json:"id"`
+	Service string `json:"service,omitempty"` // empty means every service in the project
+	Reason  string `json:"reason"`
 }
 
 // ConfigFile is one Railway config file, by format.
 type ConfigFile struct {
 	Path   string `json:"path"`   // relative to the repo root
 	Format string `json:"format"` // railway.ts, railway.py, railway.go, railway.json or railway.toml
+	// Variables is "unmanaged" or "managed" when an IaC file says who owns
+	// service variables, and empty when it doesn't say.
+	Variables string `json:"variables,omitempty"`
 }
 
 // skip lists directories never worth walking.
@@ -69,7 +88,7 @@ func Scan(path string) (Repo, error) {
 		case name == "railway.json" || name == "railway.toml":
 			r.RailwayConfig = append(r.RailwayConfig, ConfigFile{Path: rel, Format: name})
 		case dir == ".railway" && (name == "railway.ts" || name == "railway.py" || name == "railway.go"):
-			r.RailwayConfig = append(r.RailwayConfig, ConfigFile{Path: rel, Format: name})
+			r.RailwayConfig = append(r.RailwayConfig, ConfigFile{Path: rel, Format: name, Variables: iacVariables(p)})
 		case dir == "supabase" && name == "config.toml":
 			r.SupabaseConfig = append(r.SupabaseConfig, rel)
 		case rel == ".github/dependabot.yml" || rel == ".github/dependabot.yaml":
@@ -83,7 +102,76 @@ func Scan(path string) (Repo, error) {
 		}
 		return nil
 	})
+	if err == nil {
+		r.Stub = findStub(abs)
+	}
 	return r, err
+}
+
+// stubFiles are where a project keeps its pointer stub, in the order checked.
+var stubFiles = []string{"CLAUDE.md", "AGENTS.md", "docs/deployment.md", "DEPLOYMENT.md"}
+
+var (
+	stubLink    = regexp.MustCompile(`agent-deployment-standard/blob/([\w.-]+)/STANDARD\.md`)
+	declineLine = regexp.MustCompile(`^\s*[-*]\s+((?:RW|GH|CF|SB)-[A-Z]\d+|X-\d+)(?:\s*\(([^)]+)\))?\s*:\s*(.+?)\s*$`)
+)
+
+// findStub reads the first stub file that links the standard. Declines are
+// the list under a line mentioning "Declined items", up to the next heading
+// or the first line that isn't part of the list.
+func findStub(root string) *Stub {
+	for _, f := range stubFiles {
+		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f)))
+		if err != nil || len(b) > 1<<20 {
+			continue
+		}
+		text := string(b)
+		m := stubLink.FindStringSubmatch(text)
+		if m == nil {
+			continue
+		}
+		s := &Stub{File: f, Ref: m[1]}
+		in := false
+		for _, line := range strings.Split(text, "\n") {
+			trimmed := strings.TrimSpace(line)
+			switch {
+			case strings.Contains(strings.ToLower(trimmed), "declined items"):
+				in = true
+			case in && strings.HasPrefix(trimmed, "#"):
+				in = false
+			case in && trimmed == "":
+			case in:
+				d := declineLine.FindStringSubmatch(line)
+				if d == nil {
+					if !strings.HasPrefix(trimmed, "-") && !strings.HasPrefix(trimmed, "*") {
+						in = false
+					}
+					continue
+				}
+				s.Declines = append(s.Declines, Decline{ID: d[1], Service: strings.TrimSpace(d[2]), Reason: d[3]})
+			}
+		}
+		return s
+	}
+	return nil
+}
+
+var managedRe = regexp.MustCompile(`(?is)variables\W{0,40}?managed\W{0,6}(true|false)`)
+
+// iacVariables reports what an IaC file says about variable ownership.
+func iacVariables(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) > 1<<20 {
+		return ""
+	}
+	m := managedRe.FindSubmatch(b)
+	if m == nil {
+		return ""
+	}
+	if strings.EqualFold(string(m[1]), "true") {
+		return "managed"
+	}
+	return "unmanaged"
 }
 
 // Discover finds clones under root, at most depth directories down.

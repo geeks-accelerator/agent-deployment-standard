@@ -324,6 +324,7 @@ func convertService(r rawService) ServiceInstance {
 		CronSchedule:            deref(r.CronSchedule),
 		RailwayAuth:             r.ClearanceEffective,
 		ActiveDeployments:       len(r.ActiveDeployments),
+		SettingsSource:          "service settings",
 	}
 	if r.SleepApplication != nil {
 		s.SleepApplication = *r.SleepApplication
@@ -347,21 +348,20 @@ func convertService(r rawService) ServiceInstance {
 	if ld := r.LatestDeployment; ld != nil {
 		d := &Deployment{ID: ld.ID, Status: ld.Status, CreatedAt: ld.CreatedAt}
 		var meta struct {
-			Branch          string `json:"branch"`
-			CommitHash      string `json:"commitHash"`
-			Repo            string `json:"repo"`
-			ServiceManifest struct {
-				Deploy struct {
-					MultiRegionConfig map[string]json.RawMessage `json:"multiRegionConfig"`
-				} `json:"deploy"`
-			} `json:"serviceManifest"`
+			Branch          string    `json:"branch"`
+			CommitHash      string    `json:"commitHash"`
+			Repo            string    `json:"repo"`
+			ServiceManifest *manifest `json:"serviceManifest"`
 		}
 		if len(ld.Meta) > 0 && json.Unmarshal(ld.Meta, &meta) == nil {
 			d.Branch, d.CommitHash, d.Repo = meta.Branch, meta.CommitHash, meta.Repo
-			for region := range meta.ServiceManifest.Deploy.MultiRegionConfig {
-				d.Regions = append(d.Regions, region)
+			if m := meta.ServiceManifest; m != nil {
+				for region := range m.Deploy.MultiRegionConfig {
+					d.Regions = append(d.Regions, region)
+				}
+				sort.Strings(d.Regions)
+				m.overlay(&s)
 			}
-			sort.Strings(d.Regions)
 		}
 		if s.SourceRepo == "" {
 			s.SourceRepo = d.Repo
@@ -370,6 +370,75 @@ func convertService(r rawService) ServiceInstance {
 	}
 	s.SourceRepo = strings.TrimSpace(s.SourceRepo)
 	return s
+}
+
+// manifest is the configuration a deployment actually ran with. Railway's
+// service settings can show defaults where a config file or Railway's own
+// detection decided otherwise (a Dockerfile build, a health check set in
+// railway.json), so the manifest wins wherever it has a value.
+type manifest struct {
+	Build struct {
+		Builder          *string   `json:"builder"`
+		BuildEnvironment *string   `json:"buildEnvironment"`
+		DockerfilePath   *string   `json:"dockerfilePath"`
+		WatchPatterns    *[]string `json:"watchPatterns"`
+	} `json:"build"`
+	Deploy struct {
+		HealthcheckPath         *string                    `json:"healthcheckPath"`
+		HealthcheckTimeout      *int                       `json:"healthcheckTimeout"`
+		RestartPolicyType       *string                    `json:"restartPolicyType"`
+		RestartPolicyMaxRetries *int                       `json:"restartPolicyMaxRetries"`
+		DrainingSeconds         *int                       `json:"drainingSeconds"`
+		OverlapSeconds          *int                       `json:"overlapSeconds"`
+		NumReplicas             *int                       `json:"numReplicas"`
+		StartCommand            *string                    `json:"startCommand"`
+		CronSchedule            *string                    `json:"cronSchedule"`
+		SleepApplication        *bool                      `json:"sleepApplication"`
+		MultiRegionConfig       map[string]json.RawMessage `json:"multiRegionConfig"`
+	} `json:"deploy"`
+}
+
+func (m *manifest) overlay(s *ServiceInstance) {
+	s.SettingsSource = "deploy manifest"
+	setS := func(dst *string, v *string) {
+		if v != nil && *v != "" {
+			*dst = *v
+		}
+	}
+	setS(&s.Builder, m.Build.Builder)
+	setS(&s.BuildEnvironment, m.Build.BuildEnvironment)
+	setS(&s.DockerfilePath, m.Build.DockerfilePath)
+	if m.Build.WatchPatterns != nil {
+		s.WatchPatterns = *m.Build.WatchPatterns
+	}
+	d := m.Deploy
+	setS(&s.HealthcheckPath, d.HealthcheckPath)
+	setS(&s.StartCommand, d.StartCommand)
+	setS(&s.CronSchedule, d.CronSchedule)
+	if d.HealthcheckTimeout != nil {
+		s.HealthcheckTimeout = d.HealthcheckTimeout
+	}
+	if d.RestartPolicyType != nil && *d.RestartPolicyType != "" {
+		if *d.RestartPolicyType != s.RestartPolicyType && d.RestartPolicyMaxRetries == nil {
+			s.RestartPolicyMaxRetries = 0 // the setting's retry count belonged to another policy
+		}
+		s.RestartPolicyType = *d.RestartPolicyType
+	}
+	if d.RestartPolicyMaxRetries != nil {
+		s.RestartPolicyMaxRetries = *d.RestartPolicyMaxRetries
+	}
+	if d.DrainingSeconds != nil {
+		s.DrainingSeconds = d.DrainingSeconds
+	}
+	if d.OverlapSeconds != nil {
+		s.OverlapSeconds = d.OverlapSeconds
+	}
+	if d.NumReplicas != nil {
+		s.NumReplicas = d.NumReplicas
+	}
+	if d.SleepApplication != nil {
+		s.SleepApplication = *d.SleepApplication
+	}
 }
 
 func deref[T any](p *T) T {

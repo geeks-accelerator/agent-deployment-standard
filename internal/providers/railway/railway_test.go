@@ -81,8 +81,14 @@ func TestCollect(t *testing.T) {
 	}
 	web := svcs[2]
 	if web.SourceRepo != "example-org/alpha" || web.ConfigFile != "/railway.json" || web.HealthcheckPath != "/api/health" ||
-		web.RestartPolicyMaxRetries != 10 || *web.DrainingSeconds != 30 || web.ActiveDeployments != 1 {
+		*web.DrainingSeconds != 30 || web.ActiveDeployments != 1 {
 		t.Errorf("web settings: %+v", web)
+	}
+	// The deploy manifest is what ran: it overrides the service settings where it has a value.
+	if web.SettingsSource != "deploy manifest" || web.Builder != "DOCKERFILE" || web.BuildEnvironment != "V3" ||
+		web.RestartPolicyType != "ALWAYS" || web.RestartPolicyMaxRetries != 0 || *web.HealthcheckTimeout != 60 ||
+		strings.Join(web.WatchPatterns, ",") != "**,!docs/**,!*.md" {
+		t.Errorf("manifest not applied: %+v", web)
 	}
 	if strings.Join(web.VariableNames, ",") != "API_BASE,DATABASE_URL" {
 		t.Errorf("variable names = %v (shared variables belong to no service)", web.VariableNames)
@@ -94,7 +100,8 @@ func TestCollect(t *testing.T) {
 		t.Errorf("latest deployment: %+v", d)
 	}
 	db := svcs[0]
-	if db.SourceImage != "ghcr.io/example/postgres-ssl:18" || len(db.TCPProxies) != 1 || db.LatestDeployment.Branch != "" {
+	if db.SourceImage != "ghcr.io/example/postgres-ssl:18" || len(db.TCPProxies) != 1 || db.LatestDeployment.Branch != "" ||
+		db.SettingsSource != "service settings" {
 		t.Errorf("db: %+v", db)
 	}
 	if vols := alpha.Environment.Volumes; len(vols) != 1 || vols[0].BackupSchedules == nil || len(vols[0].BackupSchedules) != 0 {

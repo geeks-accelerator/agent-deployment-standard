@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,8 +16,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/audit"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/history"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/railway"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/repo"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/report"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/snapshot"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/version"
 )
@@ -24,51 +28,69 @@ import (
 const usage = `deployment-audit: score deployments against the Agent Deployment Standard.
 
 Usage:
-  deployment-audit --snapshot [options] > snapshot.json
-  deployment-audit --version
-  deployment-audit --help
+  deployment-audit [read options] [audit options]      audit the fleet (the default)
+  deployment-audit --snapshot [read options] > snap.json
+  deployment-audit --history DIR [--project P] [--html FILE]
+  deployment-audit --rules
+  deployment-audit --version | --help
 
-Snapshot options:
-  --workspace NAME      read one Railway workspace (name or ID); default: all
-  --project NAME        read one Railway project (name or ID); default: all
+Read options:
+  --workspace NAME      one Railway workspace (name or ID); default: all
+  --project NAME        one Railway project (name or ID); default: all
   --env NAME            environment to read (default "production")
   --repo PATH           a local clone to read (repeatable)
-  --repos-under DIR     read every clone up to two levels under DIR
+  --repos-under DIR     every clone up to two levels under DIR
   --concurrency N       Railway projects read at once (default 6)
+  --offline FILE        score a saved snapshot instead of reading Railway
+
+Audit options:
+  --values FILE         the fleet's own values and central declines (JSON)
+  --recorded FILE       drills recorded by hand (JSON)
+  --json                print the results as JSON instead of text
+  --matrix              print the Markdown status page instead of text
+  --html FILE           also write the HTML report to FILE
+  --save DIR            save the results in DIR (skipped when nothing changed)
+  --always              with --save, write even when nothing changed
+  --compare FILE        list what changed since a saved results file
+  --verbose             list passing items too
+  --status              only the live-state items (is everything up?)
+
+Exit codes: 0 no required failures, 1 a required item failed, 2 couldn't run.
 
 Railway access: the railway CLI's login, or RAILWAY_API_TOKEN (an account or
 workspace token) when set. Everything is read-only; variable values are never read.
-
-Not built yet: the audit itself. See README.md for status.
 `
 
-// newTransport is replaced in tests.
-var newTransport = railway.FromEnv
+// newTransport and now are replaced in tests.
+var (
+	newTransport = railway.FromEnv
+	now          = time.Now
+)
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// run returns the exit code: 0 for success, 2 when the scorecard couldn't run.
-// Exit code 1 is reserved for "a required item failed".
+// run returns the exit code: 0 for success, 1 when a required item failed,
+// 2 when the scorecard couldn't run.
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
-		return 2
+	if len(args) > 0 {
+		switch args[0] {
+		case "--version", "-v":
+			fmt.Fprintf(stdout, "deployment-audit v%s\n", version.Version)
+			return 0
+		case "--help", "-h":
+			fmt.Fprint(stdout, usage)
+			return 0
+		case "--rules":
+			return runRules(stdout)
+		case "--snapshot":
+			return runSnapshot(args[1:], stdout, stderr)
+		case "--history":
+			return runHistory(args[1:], stdout, stderr)
+		}
 	}
-	switch args[0] {
-	case "--version", "-v":
-		fmt.Fprintf(stdout, "deployment-audit v%s\n", version.Version)
-		return 0
-	case "--help", "-h":
-		fmt.Fprint(stdout, usage)
-		return 0
-	case "--snapshot":
-		return runSnapshot(args[1:], stdout, stderr)
-	default:
-		fmt.Fprintf(stderr, "deployment-audit: unknown option %q\n\n%s", args[0], usage)
-		return 2
-	}
+	return runAudit(args, stdout, stderr)
 }
 
 type multi []string
@@ -76,74 +98,122 @@ type multi []string
 func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
-func runSnapshot(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("snapshot", flag.ContinueOnError)
+// readFlags are the options shared by --snapshot and the audit.
+type readFlags struct {
+	opts    railway.Options
+	repos   multi
+	under   string
+	offline string
+}
+
+func (r *readFlags) register(fs *flag.FlagSet) {
+	fs.StringVar(&r.opts.Workspace, "workspace", "", "")
+	fs.StringVar(&r.opts.Project, "project", "", "")
+	fs.StringVar(&r.opts.Environment, "env", "production", "")
+	fs.Var(&r.repos, "repo", "")
+	fs.StringVar(&r.under, "repos-under", "", "")
+	fs.IntVar(&r.opts.Concurrency, "concurrency", 6, "")
+	fs.StringVar(&r.offline, "offline", "", "")
+}
+
+func fail(stderr io.Writer, format string, a ...any) int {
+	fmt.Fprintf(stderr, "deployment-audit: "+format+"\n", a...)
+	return 2
+}
+
+func parse(fs *flag.FlagSet, args []string, stderr io.Writer) bool {
 	fs.SetOutput(io.Discard)
-	var opts railway.Options
-	var repos multi
-	var under string
-	fs.StringVar(&opts.Workspace, "workspace", "", "")
-	fs.StringVar(&opts.Project, "project", "", "")
-	fs.StringVar(&opts.Environment, "env", "production", "")
-	fs.Var(&repos, "repo", "")
-	fs.StringVar(&under, "repos-under", "", "")
-	fs.IntVar(&opts.Concurrency, "concurrency", 6, "")
 	if err := fs.Parse(args); err != nil {
-		fmt.Fprintf(stderr, "deployment-audit --snapshot: %v\n\n%s", err, usage)
-		return 2
+		fmt.Fprintf(stderr, "deployment-audit: %v\n\n%s", err, usage)
+		return false
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "deployment-audit --snapshot: unexpected argument %q\n", fs.Arg(0))
-		return 2
+		fmt.Fprintf(stderr, "deployment-audit: unexpected argument %q\n\n%s", fs.Arg(0), usage)
+		return false
 	}
-	if opts.Concurrency < 1 || opts.Concurrency > 32 {
-		fmt.Fprintln(stderr, "deployment-audit --snapshot: --concurrency must be between 1 and 32")
-		return 2
-	}
+	return true
+}
 
-	paths := append([]string{}, repos...)
-	if under != "" {
-		found, err := repo.Discover(under, 2)
+// read builds the snapshot: from Railway and the clones, or from a file.
+func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
+	if r.offline != "" {
+		b, err := os.ReadFile(r.offline)
 		if err != nil {
-			fmt.Fprintf(stderr, "deployment-audit --snapshot: --repos-under: %v\n", err)
-			return 2
+			return nil, fail(stderr, "--offline: %v", err)
+		}
+		var s snapshot.Snapshot
+		if err := json.Unmarshal(b, &s); err != nil {
+			return nil, fail(stderr, "--offline %s: %v", r.offline, err)
+		}
+		if p := r.opts.Project; p != "" && s.Railway != nil {
+			var keep []railway.Project
+			for _, pr := range s.Railway.Projects {
+				if pr.Name == p || pr.ID == p {
+					keep = append(keep, pr)
+				}
+			}
+			s.Railway.Projects = keep
+			var links []snapshot.Link
+			for _, l := range s.Links {
+				if l.Project == p {
+					links = append(links, l)
+				}
+			}
+			s.Links = links
+		}
+		return &s, 0
+	}
+	if r.opts.Concurrency < 1 || r.opts.Concurrency > 32 {
+		return nil, fail(stderr, "--concurrency must be between 1 and 32")
+	}
+	paths := append([]string{}, r.repos...)
+	if r.under != "" {
+		found, err := repo.Discover(r.under, 2)
+		if err != nil {
+			return nil, fail(stderr, "--repos-under: %v", err)
 		}
 		paths = append(paths, found...)
 	}
 	var scanned []repo.Repo
 	seen := map[string]bool{}
 	for _, p := range paths {
-		r, err := repo.Scan(p)
+		rp, err := repo.Scan(p)
 		if err != nil {
-			fmt.Fprintf(stderr, "deployment-audit --snapshot: --repo %s: %v\n", p, err)
-			return 2
+			return nil, fail(stderr, "--repo %s: %v", p, err)
 		}
-		if !seen[r.Path] {
-			seen[r.Path] = true
-			scanned = append(scanned, r)
+		if !seen[rp.Path] {
+			seen[rp.Path] = true
+			scanned = append(scanned, rp)
 		}
 	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	fleet, problems, err := railway.Collect(ctx, newTransport(), opts)
+	fleet, problems, err := railway.Collect(ctx, newTransport(), r.opts)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
-			fmt.Fprintln(stderr, "deployment-audit --snapshot: interrupted")
-		} else {
-			fmt.Fprintf(stderr, "deployment-audit --snapshot: railway: %v\n", err)
+			return nil, fail(stderr, "interrupted")
 		}
+		return nil, fail(stderr, "railway: %v", err)
+	}
+	return snapshot.Build(fleet, scanned, problems, now()), 0
+}
+
+func runSnapshot(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("snapshot", flag.ContinueOnError)
+	var rf readFlags
+	rf.register(fs)
+	if !parse(fs, args, stderr) {
 		return 2
 	}
-	snap := snapshot.Build(fleet, scanned, problems, time.Now())
-
+	snap, code := rf.read(stderr)
+	if snap == nil {
+		return code
+	}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(snap); err != nil {
-		fmt.Fprintf(stderr, "deployment-audit --snapshot: writing: %v\n", err)
-		return 2
+		return fail(stderr, "writing: %v", err)
 	}
-
 	services, linked := 0, 0
 	for _, l := range snap.Links {
 		services++
@@ -151,13 +221,165 @@ func runSnapshot(args []string, stdout, stderr io.Writer) int {
 			linked++
 		}
 	}
+	projects := 0
+	if snap.Railway != nil {
+		projects = len(snap.Railway.Projects)
+	}
 	fmt.Fprintf(stderr, "Read %d Railway projects, %d %s services, %d local clones (%d services linked to a clone).\n",
-		len(fleet.Projects), services, opts.Environment, len(scanned), linked)
-	if len(problems) > 0 {
-		fmt.Fprintf(stderr, "%d things couldn't be read; the items that need them will show as \"not checked\":\n", len(problems))
-		for _, p := range problems {
+		projects, services, rf.opts.Environment, len(snap.Repos), linked)
+	if len(snap.Problems) > 0 {
+		fmt.Fprintf(stderr, "%d things couldn't be read; the items that need them will show as \"not checked\":\n", len(snap.Problems))
+		for _, p := range snap.Problems {
 			fmt.Fprintf(stderr, "  %s: %s\n", p.Scope, p.Message)
 		}
+	}
+	return 0
+}
+
+func runAudit(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("audit", flag.ContinueOnError)
+	var rf readFlags
+	rf.register(fs)
+	var valuesFile, recordedFile, htmlFile, saveDir, compareFile string
+	var asJSON, asMatrix, always, verbose, status bool
+	fs.StringVar(&valuesFile, "values", "", "")
+	fs.StringVar(&recordedFile, "recorded", "", "")
+	fs.BoolVar(&asJSON, "json", false, "")
+	fs.BoolVar(&asMatrix, "matrix", false, "")
+	fs.StringVar(&htmlFile, "html", "", "")
+	fs.StringVar(&saveDir, "save", "", "")
+	fs.BoolVar(&always, "always", false, "")
+	fs.StringVar(&compareFile, "compare", "", "")
+	fs.BoolVar(&verbose, "verbose", false, "")
+	fs.BoolVar(&status, "status", false, "")
+	if !parse(fs, args, stderr) {
+		return 2
+	}
+	if asJSON && asMatrix {
+		return fail(stderr, "choose one of --json and --matrix")
+	}
+	values, err := audit.LoadValues(valuesFile)
+	if err != nil {
+		return fail(stderr, "--values: %v", err)
+	}
+	rec, err := audit.LoadRecorded(recordedFile)
+	if err != nil {
+		return fail(stderr, "--recorded: %v", err)
+	}
+	var prev *audit.Results
+	if compareFile != "" {
+		if prev, err = history.LoadFile(compareFile); err != nil {
+			return fail(stderr, "--compare: %v", err)
+		}
+	}
+	var past []*audit.Results
+	if saveDir != "" {
+		if past, err = history.Load(saveDir); err != nil {
+			return fail(stderr, "--save: reading history: %v", err)
+		}
+	}
+
+	snap, code := rf.read(stderr)
+	if snap == nil {
+		return code
+	}
+	res := audit.Run(snap, values, rec, now())
+
+	if status {
+		var live []audit.Finding
+		for _, f := range res.Findings {
+			if strings.HasPrefix(f.ID, "RW-L") {
+				live = append(live, f)
+			}
+		}
+		res.Findings = live
+		res.Fleet, res.Projects = audit.Score{}, map[string]audit.Score{}
+		for _, f := range live {
+			res.Fleet = res.Fleet.With(f)
+			res.Projects[f.Project] = res.Projects[f.Project].With(f)
+		}
+	}
+
+	switch {
+	case asJSON:
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res); err != nil {
+			return fail(stderr, "writing: %v", err)
+		}
+	case asMatrix:
+		report.Matrix(stdout, res, "deployment-audit "+strings.Join(args, " "))
+	default:
+		report.Text(stdout, res, verbose)
+	}
+	if prev != nil {
+		out := stdout
+		if asJSON || asMatrix {
+			out = stderr
+		}
+		fmt.Fprintln(out)
+		report.CompareText(out, prev, history.Compare(prev, res))
+	}
+	if htmlFile != "" {
+		var buf bytes.Buffer
+		if err := report.HTML(&buf, res, past); err != nil {
+			return fail(stderr, "--html: %v", err)
+		}
+		if err := os.WriteFile(htmlFile, buf.Bytes(), 0o644); err != nil {
+			return fail(stderr, "--html: %v", err)
+		}
+		fmt.Fprintf(stderr, "Wrote %s\n", htmlFile)
+	}
+	if saveDir != "" && !status {
+		path, err := history.Save(saveDir, res, always)
+		if err != nil {
+			return fail(stderr, "--save: %v", err)
+		}
+		if path == "" {
+			fmt.Fprintf(stderr, "Nothing changed since the last saved run; %s not written to.\n", saveDir)
+		} else {
+			fmt.Fprintf(stderr, "Saved %s\n", path)
+		}
+	}
+	if res.Failed() {
+		return 1
+	}
+	return 0
+}
+
+func runHistory(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return fail(stderr, "--history needs a directory")
+	}
+	dir := args[0]
+	fs := flag.NewFlagSet("history", flag.ContinueOnError)
+	var project, htmlFile string
+	fs.StringVar(&project, "project", "", "")
+	fs.StringVar(&htmlFile, "html", "", "")
+	if !parse(fs, args[1:], stderr) {
+		return 2
+	}
+	runs, err := history.Load(dir)
+	if err != nil {
+		return fail(stderr, "--history: %v", err)
+	}
+	report.HistoryText(stdout, runs, history.Timeline(runs), project)
+	if htmlFile != "" && len(runs) > 0 {
+		var buf bytes.Buffer
+		if err := report.HTML(&buf, runs[len(runs)-1], runs); err != nil {
+			return fail(stderr, "--html: %v", err)
+		}
+		if err := os.WriteFile(htmlFile, buf.Bytes(), 0o644); err != nil {
+			return fail(stderr, "--html: %v", err)
+		}
+		fmt.Fprintf(stderr, "Wrote %s\n", htmlFile)
+	}
+	return 0
+}
+
+func runRules(stdout io.Writer) int {
+	for _, it := range audit.Items() {
+		fmt.Fprintf(stdout, "%-6s %-4s %-50s %-28s %s\n", it.ID, it.Level.Short(), it.Title, it.AppliesTo, strings.Join(it.CheckedBy, ", "))
 	}
 	return 0
 }

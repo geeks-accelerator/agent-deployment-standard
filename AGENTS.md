@@ -1,35 +1,44 @@
 # Working on agent-deployment-standard
 
-This repo will publish the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments on Railway, GitHub, Cloudflare and Supabase, and scores them against the standard. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
+This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments, scores them against the standard, saves the results over time, and writes text, JSON, Markdown and HTML reports. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
 
-**Status:** pre-release and private. Railway ships first (v1). GitHub, Cloudflare and Supabase follow, one provider per major version.
+**Status:** v0.1, pre-release and private. Railway is scored. GitHub (v2), Cloudflare (v3) and Supabase (v4) are drafts in STANDARD.md.
 
 ## Layout
 
-- `cmd/deployment-audit/`: the command-line tool.
-- `internal/version/`: `Version`. The release workflow checks the tag against it.
-- `internal/guard/`: guard tests that keep the code, the standard and the docs in step. It has no code of its own.
+- `STANDARD.md`: the standard. §13 is the checklist the code must match.
+- `cmd/deployment-audit/`: the CLI. The audit is the default mode; `--snapshot`, `--history` and `--rules` are the others.
 - `internal/providers/railway/`: Railway's GraphQL API.
   - `transport.go`: the one request path, either `railway api` with the CLI login, or HTTP with `RAILWAY_API_TOKEN`. Responses are size-capped.
   - `queries.go`: every query. Each one reads; none writes.
-  - `collect.go`: builds the `Fleet`. Anything that can't be read becomes a `Problem`, and the items that need it are reported as "not checked".
-  - Tests use the synthetic fixtures in `testdata/`.
-- `internal/repo/`: reads a local clone for its config files and GitHub remote, plus `Discover` for `--repos-under`.
-- `internal/classify/`: service kinds (database, cron, web, worker, utility-image) for STANDARD.md §3.
-- `internal/snapshot/`: joins the providers' data and links each service to its clone. `deployment-audit --snapshot` prints it.
-- Coming later: `internal/rules/`, `internal/report/`, `STANDARD.md`, `docs/adopting.md`.
+  - `collect.go`: builds the `Fleet`. The deploy manifest wins over service settings. Anything unreadable becomes a `Problem`.
+- `internal/repo/`: reads a local clone: Railway config files and IaC variable ownership, the pointer stub and its declines, the GitHub remote. `Discover` powers `--repos-under`.
+- `internal/classify/`: service kinds (STANDARD.md §3).
+- `internal/snapshot/`: joins providers and links each service to its clone.
+- `internal/audit/`:
+  - `items.go`: the checklist in code;
+  - `railway.go`: the checks;
+  - `audit.go`: findings, scores, declines, fleet values and recorded drills.
+- `internal/history/`: results files (`--save`, skip-if-unchanged), timelines and `Compare`.
+- `internal/report/`: text, Markdown matrix, and the HTML report (`report.html.tmpl`, embedded).
+- `internal/guard/`: guard tests that keep the code, the standard and the docs in step.
+- `docs/adopting.md`: the steps a project's agent follows. `docs/recipes.md`: snippets per item.
 
 ## Rules
 
-- **No dependencies.** Go 1.26 or later, standard library only. `go.mod` has no `require`, and there is no `go.sum`. A guard test fails otherwise. Dev tools such as `govulncheck` run pinned in CI, never as module dependencies.
-- **Read-only.** The scorecard never deploys, applies config, approves, migrates or changes a provider's settings.
-  - GraphQL queries only, never a `mutation` (a guard test checks this). REST calls are GET only.
-  - It never fetches secret values: Railway variables by name only, and secret-scanning alerts with `hide_secret=true`.
-  - It never runs a provider command that writes. For example, `supabase db advisors --linked` creates a login role, so it's out.
-- **Least access.** Use the provider's existing CLI login, or a read-only token. Never read a CLI's token files.
-- **Every check has an ID in the STANDARD.md checklist, at the same level.** A new check needs its item written in STANDARD.md first. The guard test for this arrives with STANDARD.md.
-- **An item belongs in the standard when most projects should do it.** Its level gives the harm it prevents. A practice that suits one project goes under "Considered and left out", with the reason.
-- **Examples get copied.** An example is generic or a `[placeholder]`. A real project's name appears only next to its evidence. IDs, account names, failure timelines and real snapshots never appear here; test fixtures are synthetic.
+- **No dependencies.** Go 1.26 or later, standard library only: `go.mod` has no `require`, and there is no `go.sum`. Dev tools such as `govulncheck` run pinned in CI, never as module dependencies.
+- **Read-only.**
+  - GraphQL queries only; a guard test fails on a write operation in the source.
+  - Variables are read by name only. Commit messages never reach the snapshot.
+  - Never run a provider command that writes. For example, `supabase db advisors --linked` creates a login role, so it's out.
+- **Least access.** Use the provider's CLI login or a read-only token. Never read a CLI's token files.
+- **The checklist and the code agree.** Every item in `internal/audit/items.go` has a STANDARD.md §13 row at the same level and with the same "checked by", and item text (`**ID Title.**`). The guard tests fail otherwise. Write the item in STANDARD.md first.
+- **Every check has table tests:** pass, fail, declined and "not checked".
+- **Results stay comparable.**
+  - A finding's `Value` never holds anything time-relative, because `--save` compares values.
+  - Bump `audit.SchemaVersion` when `Results` changes shape, and keep `history.Load` reading old versions.
+- **Scrub everything.** No real project, service, domain, org, workspace or person's name appears in this repo: not in code, docs, fixtures, tests or commit messages. Evidence is anonymous aggregates; fixtures are synthetic (`example-org/alpha`).
+- **Every restriction names the harm it prevents.**
 - **Writing:** plain, direct sentences. No em dashes.
 
 ## Testing
@@ -40,4 +49,10 @@ go test ./...
 go run ./cmd/deployment-audit --version
 ```
 
-The tests need no network. CI runs them on Go 1.26 and 1.27, and runs `govulncheck`.
+The tests need no network: the CLI tests use `--offline` with a synthetic snapshot, and a fake transport fails any test that tries to reach Railway. CI runs them on Go 1.26 and 1.27, and runs `govulncheck`.
+
+## Releasing
+
+1. Bump `Version` in `internal/version/version.go`, and add a CHANGELOG entry that opens with whether anything can newly fail.
+2. `go vet ./...` and `go test ./...`, then run the scorecard on a real fleet and read the output for false results.
+3. Tag `v<version>` and push the tag.

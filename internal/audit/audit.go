@@ -1,0 +1,415 @@
+// Package audit scores a snapshot against the Agent Deployment Standard.
+// Every check reads the snapshot only; nothing here talks to a provider.
+package audit
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/railway"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/repo"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/snapshot"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/version"
+)
+
+// SchemaVersion is the results file format. Bump it whenever Results changes
+// shape; the history reader keeps reading every version it has written.
+const SchemaVersion = 1
+
+// StandardVersion is the STANDARD.md version these checks implement.
+const StandardVersion = "0.1"
+
+// Level is how much an item matters.
+type Level string
+
+// The levels.
+const (
+	Required    Level = "required"
+	Recommended Level = "recommended"
+	Next        Level = "next"
+)
+
+// Short is the level as the STANDARD.md checklist writes it.
+func (l Level) Short() string {
+	switch l {
+	case Required:
+		return "R"
+	case Recommended:
+		return "Rec"
+	}
+	return "N"
+}
+
+// Status is one finding's result.
+type Status string
+
+// The statuses. A decline in writing counts as met; "not checked" is left
+// out of scores and listed instead.
+const (
+	Pass       Status = "pass"
+	Warn       Status = "warn"
+	Fail       Status = "fail"
+	Declined   Status = "declined"
+	NotChecked Status = "not checked"
+)
+
+// Item is one entry in the standard's checklist.
+type Item struct {
+	ID        string   `json:"id"`
+	Title     string   `json:"title"`
+	Level     Level    `json:"level"`
+	AppliesTo string   `json:"appliesTo"`
+	CheckedBy []string `json:"checkedBy"`
+	Fix       string   `json:"fix,omitempty"`
+}
+
+// Scored reports whether the scorecard checks the item itself (score or recorded).
+func (i Item) Scored() bool {
+	for _, c := range i.CheckedBy {
+		if c == "score" || c == "recorded" {
+			return true
+		}
+	}
+	return false
+}
+
+// Finding is one item checked against one target.
+type Finding struct {
+	ID      string `json:"id"`
+	Level   Level  `json:"level"`
+	Title   string `json:"title"`
+	Project string `json:"project,omitempty"`
+	Service string `json:"service,omitempty"`
+	Subject string `json:"subject,omitempty"` // a volume's mount path, a workspace, a repo
+	Status  Status `json:"status"`
+	Reason  string `json:"reason"`
+	Value   string `json:"value,omitempty"` // what was seen; never a secret, never time-relative
+	Fix     string `json:"fix,omitempty"`
+}
+
+// Target names what the finding is about: "project/service:subject".
+func (f Finding) Target() string {
+	t := f.Project
+	if f.Service != "" {
+		t += "/" + f.Service
+	}
+	if f.Subject != "" {
+		if t != "" {
+			t += ":"
+		}
+		t += f.Subject
+	}
+	return t
+}
+
+// Key identifies a finding across runs.
+func (f Finding) Key() string { return f.ID + " · " + f.Target() }
+
+// Count is met out of total for one level.
+type Count struct {
+	Met   int `json:"met"`
+	Total int `json:"total"`
+}
+
+func (c Count) String() string {
+	if c.Total == 0 {
+		return "n/a"
+	}
+	return fmt.Sprintf("%d of %d", c.Met, c.Total)
+}
+
+// Score is the counts per level.
+type Score struct {
+	Required    Count `json:"required"`
+	Recommended Count `json:"recommended"`
+	Next        Count `json:"next"`
+}
+
+// With returns the score with one more finding counted.
+func (s Score) With(f Finding) Score {
+	s.add(f)
+	return s
+}
+
+func (s *Score) add(f Finding) {
+	var c *Count
+	switch f.Level {
+	case Required:
+		c = &s.Required
+	case Recommended:
+		c = &s.Recommended
+	default:
+		c = &s.Next
+	}
+	switch f.Status {
+	case Pass, Declined:
+		c.Met++
+		c.Total++
+	case Warn, Fail:
+		c.Total++
+	}
+}
+
+// Results is one audit run. It's what --save writes and --history reads.
+type Results struct {
+	Schema      int               `json:"schema"`
+	Tool        string            `json:"tool"`
+	Version     string            `json:"version"`
+	Standard    string            `json:"standard"`
+	TakenAt     time.Time         `json:"takenAt"`
+	Environment string            `json:"environment"`
+	Providers   []string          `json:"providers"`
+	Fleet       Score             `json:"fleet"`
+	Projects    map[string]Score  `json:"projects"`
+	Findings    []Finding         `json:"findings"`
+	CantCheck   []Item            `json:"cantCheck"` // test and review items the scorecard can't see
+	Problems    []railway.Problem `json:"problems"`
+}
+
+// Failed reports whether any required item failed: the exit-code-1 rule.
+func (r *Results) Failed() bool {
+	for _, f := range r.Findings {
+		if f.Level == Required && f.Status == Fail {
+			return true
+		}
+	}
+	return false
+}
+
+// Values are a fleet's own settings for the standard's adjustable items.
+// Defaults are the public standard's; a fleet's file overrides them.
+type Values struct {
+	HealthPaths          []string         `json:"healthPaths,omitempty"` // empty: any path but "/"
+	HealthTimeoutMin     int              `json:"healthTimeoutMin"`
+	HealthTimeoutMax     int              `json:"healthTimeoutMax"`
+	DrainingMin          int              `json:"drainingMin"`
+	RestartRetriesMin    int              `json:"restartRetriesMin"`
+	AllowedBranches      []string         `json:"allowedBranches"`
+	StaleDays            int              `json:"staleDays"`
+	ApprovalGraceMinutes int              `json:"approvalGraceMinutes"`
+	StuckMinutes         int              `json:"stuckMinutes"`
+	DrillDays            int              `json:"drillDays"`
+	Critical             []string         `json:"critical,omitempty"` // "project/service"
+	Declines             []CentralDecline `json:"declines,omitempty"`
+}
+
+// CentralDecline is a decline kept outside the project's repo, for a repo
+// that isn't cloned where the audit runs.
+type CentralDecline struct {
+	ID     string `json:"id"`
+	Target string `json:"target"` // "project" or "project/service"
+	Reason string `json:"reason"`
+	Until  string `json:"until,omitempty"` // YYYY-MM-DD; after it, the decline lapses
+}
+
+// DefaultValues are the public standard's.
+func DefaultValues() Values {
+	return Values{
+		HealthTimeoutMin: 10, HealthTimeoutMax: 120, DrainingMin: 30, RestartRetriesMin: 10,
+		AllowedBranches: []string{"main", "master"}, StaleDays: 180, ApprovalGraceMinutes: 60,
+		StuckMinutes: 30, DrillDays: 365,
+	}
+}
+
+// LoadValues reads a values file over the defaults. Fields it leaves out
+// keep their defaults.
+func LoadValues(path string) (Values, error) {
+	v := DefaultValues()
+	if path == "" {
+		return v, nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return v, err
+	}
+	dec := json.NewDecoder(strings.NewReader(string(b)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&v); err != nil {
+		return v, fmt.Errorf("%s: %w", path, err)
+	}
+	for _, d := range v.Declines {
+		if d.ID == "" || d.Target == "" || strings.TrimSpace(d.Reason) == "" {
+			return v, fmt.Errorf("%s: every decline needs an id, a target and a reason", path)
+		}
+	}
+	return v, nil
+}
+
+// Recorded holds results entered by hand for what the scorecard can't see,
+// such as restore and rollback drills: target, then item ID.
+type Recorded map[string]map[string]RecordedResult
+
+// RecordedResult is one recorded drill.
+type RecordedResult struct {
+	Date string `json:"date"` // YYYY-MM-DD
+	Note string `json:"note,omitempty"`
+}
+
+// LoadRecorded reads a recorded-results file, or returns nil for "".
+func LoadRecorded(path string) (Recorded, error) {
+	if path == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var r Recorded
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return r, nil
+}
+
+// Run scores a snapshot.
+func Run(snap *snapshot.Snapshot, v Values, rec Recorded, now time.Time) *Results {
+	c := &checker{snap: snap, v: v, rec: rec, now: now.UTC(), repos: map[string]*repo.Repo{}, label: map[string]string{}}
+	for i := range snap.Repos {
+		c.repos[snap.Repos[i].Path] = &snap.Repos[i]
+	}
+	c.railway()
+	c.applyDeclines()
+
+	res := &Results{
+		Schema: SchemaVersion, Tool: "deployment-audit", Version: version.Version, Standard: StandardVersion,
+		TakenAt: snap.TakenAt, Environment: "", Providers: []string{}, Projects: map[string]Score{},
+		Findings: c.findings, CantCheck: []Item{}, Problems: snap.Problems,
+	}
+	if snap.Railway != nil {
+		res.Environment = snap.Railway.Environment
+		res.Providers = append(res.Providers, "railway")
+	}
+	sort.SliceStable(res.Findings, func(i, j int) bool {
+		a, b := res.Findings[i], res.Findings[j]
+		if a.Project != b.Project {
+			return a.Project < b.Project
+		}
+		if a.Service != b.Service {
+			return a.Service < b.Service
+		}
+		if a.Subject != b.Subject {
+			return a.Subject < b.Subject
+		}
+		return itemOrder[a.ID] < itemOrder[b.ID]
+	})
+	for _, f := range res.Findings {
+		res.Fleet.add(f)
+		if f.Project != "" {
+			s := res.Projects[f.Project]
+			s.add(f)
+			res.Projects[f.Project] = s
+		}
+	}
+	for _, it := range Items() {
+		if !it.Scored() {
+			res.CantCheck = append(res.CantCheck, it)
+		}
+	}
+	if res.Findings == nil {
+		res.Findings = []Finding{}
+	}
+	if res.Problems == nil {
+		res.Problems = []railway.Problem{}
+	}
+	return res
+}
+
+type checker struct {
+	snap     *snapshot.Snapshot
+	v        Values
+	rec      Recorded
+	now      time.Time
+	repos    map[string]*repo.Repo
+	findings []Finding
+	label    map[string]string // project ID -> the name findings use
+}
+
+func (c *checker) add(id, project, service, subject string, st Status, reason, value string) {
+	it, ok := itemByID[id]
+	if !ok {
+		panic("audit: unknown item " + id) // a programming error; the guard tests catch it
+	}
+	if it.Level == Next && st == Fail {
+		st = Warn // next-level items are shown, never failed
+	}
+	f := Finding{ID: id, Level: it.Level, Title: it.Title, Project: project, Service: service, Subject: subject,
+		Status: st, Reason: reason, Value: value}
+	if st == Fail || st == Warn {
+		f.Fix = it.Fix
+	}
+	c.findings = append(c.findings, f)
+}
+
+// applyDeclines turns failures and warnings into declines where the project
+// declined the item in writing: in its repo's stub, or centrally.
+func (c *checker) applyDeclines() {
+	type decl struct{ reason, where string }
+	byProject := map[string][]struct {
+		id, service string
+		decl
+	}{}
+	if c.snap.Railway != nil {
+		repoProjects := map[string][]string{} // repo path -> projects linked to it
+		for _, l := range c.snap.Links {
+			if l.Path != "" {
+				name := l.Project
+				if lbl, ok := c.label[l.ProjectID]; ok {
+					name = lbl
+				}
+				repoProjects[l.Path] = appendUnique(repoProjects[l.Path], name)
+			}
+		}
+		for path, projects := range repoProjects {
+			r := c.repos[path]
+			if r == nil || r.Stub == nil {
+				continue
+			}
+			for _, d := range r.Stub.Declines {
+				for _, p := range projects {
+					byProject[p] = append(byProject[p], struct {
+						id, service string
+						decl
+					}{d.ID, d.Service, decl{d.Reason, r.Stub.File}})
+				}
+			}
+		}
+	}
+	today := c.now.Format("2006-01-02")
+	for _, d := range c.v.Declines {
+		if d.Until != "" && d.Until < today {
+			continue // lapsed
+		}
+		project, service, _ := strings.Cut(d.Target, "/")
+		byProject[project] = append(byProject[project], struct {
+			id, service string
+			decl
+		}{d.ID, service, decl{d.Reason, "central declines"}})
+	}
+	for i := range c.findings {
+		f := &c.findings[i]
+		if f.Status != Fail && f.Status != Warn {
+			continue
+		}
+		for _, d := range byProject[f.Project] {
+			if d.id == f.ID && (d.service == "" || d.service == f.Service) {
+				f.Status = Declined
+				f.Reason = "declined: " + d.reason + " (" + d.where + ")"
+				f.Fix = ""
+				break
+			}
+		}
+	}
+}
+
+func appendUnique(s []string, v string) []string {
+	for _, x := range s {
+		if x == v {
+			return s
+		}
+	}
+	return append(s, v)
+}

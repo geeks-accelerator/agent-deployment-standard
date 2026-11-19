@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/audit"
 )
 
 const root = "../.."
@@ -73,5 +75,83 @@ func TestGoLinesAgree(t *testing.T) {
 	}
 	if !strings.Contains(string(agents), "Go "+min) {
 		t.Errorf("AGENTS.md doesn't name the minimum Go version %s", min)
+	}
+}
+
+// checklistRow matches a STANDARD.md §13 row: | ID | Item | Level | Applies to | Checked by |
+var checklistRow = regexp.MustCompile(`(?m)^\| ((?:RW|GH|CF|SB)-[A-Z]\d+|X-\d+) \| ([^|]+) \| (R|Rec|N) \| ([^|]+) \| ([^|]+) \|$`)
+
+// The scorecard runs exactly the checklist: same IDs, same levels, same "checked by".
+func TestChecklistMatchesCode(t *testing.T) {
+	std, err := os.ReadFile(filepath.Join(root, "STANDARD.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	section := string(std)
+	if i := strings.Index(section, "## 13. The standard checklist"); i >= 0 {
+		section = section[i:]
+		if j := strings.Index(section[3:], "\n## "); j >= 0 {
+			section = section[:j+3]
+		}
+	} else {
+		t.Fatal("STANDARD.md has no §13 checklist")
+	}
+	rows := map[string][]string{}
+	for _, m := range checklistRow.FindAllStringSubmatch(section, -1) {
+		rows[m[1]] = m
+	}
+	code := map[string]audit.Item{}
+	for _, it := range audit.Items() {
+		code[it.ID] = it
+		row, ok := rows[it.ID]
+		if !ok {
+			t.Errorf("%s is scored but missing from the STANDARD.md checklist", it.ID)
+			continue
+		}
+		if row[3] != it.Level.Short() {
+			t.Errorf("%s runs as %s but the checklist says %s", it.ID, it.Level.Short(), row[3])
+		}
+		if got := strings.Join(it.CheckedBy, ", "); strings.TrimSpace(row[5]) != got {
+			t.Errorf("%s is checked by %q in code but %q in the checklist", it.ID, got, strings.TrimSpace(row[5]))
+		}
+		if !strings.Contains(string(std), "**"+it.ID+" ") {
+			t.Errorf("%s has a checklist row but no item text (**%s ...**) in STANDARD.md", it.ID, it.ID)
+		}
+	}
+	for id := range rows {
+		if _, ok := code[id]; !ok {
+			t.Errorf("%s is in the checklist but the scorecard doesn't run it", id)
+		}
+	}
+}
+
+// "Last verified" is no earlier than the newest source read in §14.
+func TestLastVerified(t *testing.T) {
+	std, _ := os.ReadFile(filepath.Join(root, "STANDARD.md"))
+	m := regexp.MustCompile(`(?m)^\*\*Last verified:\*\* (\d{4}-\d{2}-\d{2})$`).FindSubmatch(std)
+	if m == nil {
+		t.Fatal(`STANDARD.md needs a "**Last verified:** YYYY-MM-DD" line`)
+	}
+	newest := ""
+	for _, r := range regexp.MustCompile(`read (\d{4}-\d{2}-\d{2})`).FindAllSubmatch(std, -1) {
+		if string(r[1]) > newest {
+			newest = string(r[1])
+		}
+	}
+	if string(m[1]) < newest {
+		t.Errorf("Last verified is %s, but a source was read %s", m[1], newest)
+	}
+}
+
+// Writing rule: no em dashes in the docs agents copy from.
+func TestNoEmDashes(t *testing.T) {
+	for _, f := range []string{"STANDARD.md", "README.md", "AGENTS.md", "docs/adopting.md", "docs/recipes.md"} {
+		b, err := os.ReadFile(filepath.Join(root, f))
+		if err != nil {
+			continue
+		}
+		if strings.Contains(string(b), "—") {
+			t.Errorf("%s contains an em dash", f)
+		}
 	}
 }

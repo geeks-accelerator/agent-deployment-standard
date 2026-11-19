@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deployment audit</title>
+<style>
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd;
+  --fail: #b42318; --fail-bg: #fdecea; --warn: #8a5a00; --warn-bg: #fff4d6;
+  --pass: #1f7a3d; --pass-bg: #e7f5ec; --decl: #4b5563; --decl-bg: #eef0f3; --na: #6b6b66; --na-bg: #f1f1ee;
+  --accent: #2b59c3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #151514; --panel: #1e1e1c; --ink: #ecebe6; --muted: #a3a29b; --line: #34332f;
+    --fail: #ff8a80; --fail-bg: #3a1714; --warn: #ffd166; --warn-bg: #3a2d0c;
+    --pass: #7bd88f; --pass-bg: #143222; --decl: #c4c9d1; --decl-bg: #2a2d33; --na: #a3a29b; --na-bg: #262624;
+    --accent: #8ab4ff;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1200px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+h2 { font-size: 17px; margin: 32px 0 12px; }
+h3 { font-size: 15px; margin: 0; }
+.muted { color: var(--muted); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.card .n { font-size: 26px; font-weight: 650; }
+.bar { height: 6px; background: var(--line); border-radius: 3px; margin-top: 8px; overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--accent); }
+.trend { color: var(--accent); display: block; margin-top: 8px; max-width: 100%; }
+table { border-collapse: collapse; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 12px; color: var(--muted); background: var(--panel); position: sticky; top: 0; }
+tr:last-child td { border-bottom: 0; }
+.scroll { overflow-x: auto; border-radius: 10px; }
+.badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.s-fail { color: var(--fail); background: var(--fail-bg); }
+.s-warn { color: var(--warn); background: var(--warn-bg); }
+.s-pass { color: var(--pass); background: var(--pass-bg); }
+.s-declined { color: var(--decl); background: var(--decl-bg); }
+.s-notchecked { color: var(--na); background: var(--na-bg); }
+td.c { text-align: center; white-space: nowrap; }
+code { font-size: 12px; }
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; }
+summary { cursor: pointer; padding: 12px 16px; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+details > div { padding: 0 16px 16px; }
+.filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 12px; }
+select, input { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.fix { color: var(--muted); font-size: 12px; }
+ul.plain { margin: 6px 0; padding-left: 18px; }
+footer { margin-top: 40px; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Deployment audit</h1>
+<div class="muted">Agent Deployment Standard {{.R.Standard}} · {{.R.Environment}} · {{len .Projects}} projects · {{.Services}} services · {{.Generated}}</div>
+
+<div class="cards">
+  <div class="card"><div class="muted">Required</div><div class="n">{{.R.Fleet.Required}}</div><div class="bar"><span style="width: {{pct .R.Fleet.Required}}%"></span></div>
+    {{if .Trend}}{{.Trend}}<div class="muted">required score over {{.TrendRuns}} runs</div>{{end}}</div>
+  <div class="card"><div class="muted">Recommended</div><div class="n">{{.R.Fleet.Recommended}}</div><div class="bar"><span style="width: {{pct .R.Fleet.Recommended}}%"></span></div></div>
+  <div class="card"><div class="muted">Next level</div><div class="n">{{.R.Fleet.Next}}</div><div class="bar"><span style="width: {{pct .R.Fleet.Next}}%"></span></div></div>
+  <div class="card"><div class="muted">Required failures</div><div class="n">{{len .Attention}}</div><div class="muted">exit code {{if .R.Failed}}1{{else}}0{{end}}</div></div>
+</div>
+
+{{with .Changes}}
+<h2>Since the last saved run</h2>
+<div class="cards">
+  <div class="card"><div class="muted">Fixed</div><div class="n">{{len .Fixed}}</div></div>
+  <div class="card"><div class="muted">New failures and warnings</div><div class="n">{{len .New}}</div></div>
+  <div class="card"><div class="muted">Still failing, changed</div><div class="n">{{len .Changed}}</div></div>
+  <div class="card"><div class="muted">Unchanged</div><div class="n">{{.Unchanged}}</div></div>
+</div>
+{{if .Fixed}}<p><strong>Fixed:</strong></p><ul class="plain">{{range .Fixed}}<li><code>{{.ID}}</code> {{.Project}}{{if .Service}}/{{.Service}}{{end}}{{if .Subject}}:{{.Subject}}{{end}}: {{.Title}}</li>{{end}}</ul>{{end}}
+{{if .New}}<p><strong>New:</strong></p><ul class="plain">{{range .New}}<li><span class="badge s-{{.Status}}">{{.Status}}</span> <code>{{.ID}}</code> {{.Project}}{{if .Service}}/{{.Service}}{{end}}{{if .Subject}}:{{.Subject}}{{end}}: {{.Reason}}</li>{{end}}</ul>{{end}}
+{{end}}
+
+{{if .ByItem}}
+<h2>Failures and warnings by item</h2>
+<div class="scroll"><table>
+<tr><th>Item</th><th>Level</th><th>Count</th><th>Where</th></tr>
+{{range .ByItem}}<tr><td><code>{{.ID}}</code> {{.Title}}</td><td>{{.Level}}</td><td>{{len .Targets}}</td><td class="fix">{{range $i, $t := .Targets}}{{if $i}}, {{end}}{{$t}}{{end}}</td></tr>{{end}}
+</table></div>
+{{end}}
+
+<h2>Needs attention: required failures{{if .Trend}}, oldest first{{end}}</h2>
+{{if .Attention}}
+<div class="scroll"><table>
+<tr><th>Item</th><th>Target</th><th>Reason</th>{{if .Trend}}<th>Open</th>{{end}}</tr>
+{{range .Attention}}<tr><td><code>{{.ID}}</code><br><span class="muted">{{.Title}}</span></td><td>{{.Target}}</td><td>{{.Reason}}{{if .Fix}}<div class="fix">Fix: {{.Fix}}</div>{{end}}</td>{{if $.Trend}}<td>{{if .HasAge}}{{.DaysOpen}} days{{end}}</td>{{end}}</tr>{{end}}
+</table></div>
+{{else}}<p class="muted">No required failures.</p>{{end}}
+
+{{if .Fleet}}
+<h2>Fleet-wide</h2>
+<div class="scroll"><table>
+<tr><th>Status</th><th>Item</th><th>Target</th><th>Reason</th></tr>
+{{range .Fleet}}<tr><td><span class="badge s-{{if eq .Status "not checked"}}notchecked{{else}}{{.Status}}{{end}}">{{.Status}}</span></td><td><code>{{.ID}}</code> {{.Title}}</td><td>{{.Target}}</td><td>{{.Reason}}</td></tr>{{end}}
+</table></div>
+{{end}}
+
+<h2>Projects</h2>
+<div class="filters">
+  <input id="q" type="search" placeholder="Filter projects" aria-label="Filter projects">
+  <select id="only" aria-label="Show"><option value="all">All projects</option><option value="failing">With required failures</option></select>
+</div>
+{{range .Projects}}
+<details class="project" data-name="{{lower .Name}}" data-failing="{{if gt (len .Attention) 0}}{{range .Attention}}{{if and (eq .Level "required") (eq .Status "fail")}}1{{end}}{{end}}{{end}}">
+<summary><h3>{{.Name}}</h3>
+  <span class="muted">required {{.Score.Required}} · recommended {{.Score.Recommended}} · next {{.Score.Next}}</span>
+  {{if .Attention}}<span class="badge s-fail">{{len .Attention}} to look at</span>{{end}}</summary>
+<div>
+{{if .Rows}}
+<div class="scroll"><table>
+<tr><th>Item</th>{{range .Services}}<th>{{.}}</th>{{end}}</tr>
+{{range .Rows}}<tr><td><code>{{.ID}}</code> {{.Title}} <span class="muted">({{.Level}})</span></td>{{range .Cells}}<td class="c">{{if .}}<span class="badge s-{{if eq . "not checked"}}notchecked{{else}}{{.}}{{end}}" title="{{.}}">{{cell .}}</span>{{end}}</td>{{end}}</tr>{{end}}
+</table></div>
+{{end}}
+{{if .Attention}}
+<p><strong>To look at</strong></p>
+<ul class="plain">{{range .Attention}}<li><span class="badge s-{{.Status}}">{{.Status}}</span> <code>{{.ID}}</code> {{.Target}}: {{.Reason}}{{if .HasAge}} <span class="muted">(open {{.DaysOpen}} days)</span>{{end}}{{if .Fix}}<div class="fix">Fix: {{.Fix}}</div>{{end}}</li>{{end}}</ul>
+{{end}}
+{{if .Other}}
+<p><strong>Project, repo and volume items</strong></p>
+<ul class="plain">{{range .Other}}<li><span class="badge s-{{if eq .Status "not checked"}}notchecked{{else}}{{.Status}}{{end}}">{{.Status}}</span> <code>{{.ID}}</code> {{.Target}}: {{.Reason}}</li>{{end}}</ul>
+{{end}}
+</div>
+</details>
+{{end}}
+
+<h2>What the scorecard can't check</h2>
+<p class="muted">A high score isn't full coverage. These items need a test in the project's CI, or a person reading the code.</p>
+<ul class="plain">{{range .CantCheck}}<li><code>{{.ID}}</code> {{.Title}} <span class="muted">({{.Level}}, {{range $i, $c := .CheckedBy}}{{if $i}}, {{end}}{{$c}}{{end}})</span></li>{{end}}</ul>
+{{if .R.Problems}}
+<h2>Couldn't be read</h2>
+<ul class="plain">{{range .R.Problems}}<li>{{.Scope}}: {{.Message}}</li>{{end}}</ul>
+{{end}}
+
+<footer>deployment-audit v{{.R.Version}} · Agent Deployment Standard {{.R.Standard}} · providers: {{range $i, $p := .R.Providers}}{{if $i}}, {{end}}{{$p}}{{end}} · read {{.Generated}} · legend: ✓ pass, ✗ fail, ⚠ warning, declined in writing, ? not checked</footer>
+</main>
+<script>
+(function () {
+  var q = document.getElementById('q'), only = document.getElementById('only');
+  function apply() {
+    var text = (q.value || '').toLowerCase(), failing = only.value === 'failing';
+    document.querySelectorAll('details.project').forEach(function (d) {
+      var show = d.dataset.name.indexOf(text) !== -1 && (!failing || d.dataset.failing);
+      d.style.display = show ? '' : 'none';
+    });
+  }
+  q.addEventListener('input', apply);
+  only.addEventListener('change', apply);
+})();
+</script>
+</body>
+</html>

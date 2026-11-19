@@ -1,27 +1,98 @@
 # Agent Deployment Standard
 
-**A deployment standard your coding agents follow: Railway, GitHub, Cloudflare and Supabase.** It comes with a read-only scorecard, `deployment-audit`, that checks your live deployments against the standard.
+**A deployment standard your coding agents follow: Railway, GitHub, Cloudflare and Supabase.** It comes with a read-only scorecard, `deployment-audit`, that checks your live deployments against it, tracks findings over time, and writes a report you can open in a browser.
 
-> **Status: pre-release.** Nothing is scored yet. Railway comes first (v1), then GitHub, Cloudflare and Supabase, one provider per major version.
->
-> What works today is the read-only collector:
->
-> ```
-> go run ./cmd/deployment-audit --snapshot --repos-under ~/projects > snapshot.json
-> ```
->
-> It reads every Railway project your `railway` login can see (or `RAILWAY_API_TOKEN`), plus your local clones' config files, and prints one JSON snapshot. Variable values and commit messages are never read.
+> **Status: pre-release (v0.1).** Railway is scored. GitHub, Cloudflare and Supabase are drafts in [STANDARD.md](STANDARD.md), and ship one per major version.
 
-## What it will do
+## Quick start
 
-- **Score each deployment** against `STANDARD.md`. Every item has an ID, a level, the harm it prevents and a "done when". The scorecard prints pass, warn or fail for each item, with the reason.
-- **Check across providers.** For example, whether every Railway custom domain is proxied in Cloudflare, and whether the branch Railway deploys from is the one GitHub protects.
-- **Stay read-only.** It never deploys, applies config or changes a setting, and it never fetches secret values.
-- **Have no dependencies:** Go standard library only.
+```
+go install github.com/geeks-accelerator/agent-deployment-standard/cmd/deployment-audit@v0.1.0
+deployment-audit --repos-under ~/projects
+```
+
+It needs Go 1.26 or later to build, has no dependencies, and reads with your existing `railway` login, or with `RAILWAY_API_TOKEN` when it's set.
+
+```
+Agent Deployment Standard 0.1: production, [n] projects, [n] services  (deployment-audit v0.1.0, [time])
+
+Required ([n])
+  FAIL     RW-C2  [project]/[service]   Railway read /railway.json for the latest deployment; it stops reading it on 2026-12-01
+  FAIL     RW-V2  [project]/[db]:/data  the volume at /data (223 MB) has no backup schedule
+  FAIL     RW-B3  [project]/[web]       no watch patterns: every push builds and deploys, docs included
+  ...
+Score: required [n] of [n], recommended [n] of [n], next level [n] of [n]
+Most common: RW-B3 ×[n], RW-H1 ×[n], ...
+```
+
+To switch a project over, give its coding agent one line:
+
+> Adopt the Agent Deployment Standard in this repo by following https://github.com/geeks-accelerator/agent-deployment-standard/blob/v0.1.0/docs/adopting.md
+
+## What it does
+
+- **Scores every deployment** against [STANDARD.md](STANDARD.md). Each item has an ID, a level, the harm it prevents and a "done when". Required failures exit 1, so it can gate CI or a cron job.
+- **Reads what actually ran.** Railway's service settings can show defaults where a config file or a detected Dockerfile decided otherwise, so the scorecard reads each deployment's manifest.
+- **Respects written decisions.** A project declines an item in its own repo, with the reason, and the decline counts as met.
+- **Tracks findings over time.**
+  - `--save history/` keeps one results file per run, and skips the write when nothing changed.
+  - `--history history/` shows when each finding first failed, when it was fixed, and whether it came back.
+- **Writes reports:**
+  - `--html report.html` is one self-contained page;
+  - `--matrix` is a Markdown status page for agents;
+  - `--json` is for scripts.
+
+## Commands
+
+```
+deployment-audit [read options] [audit options]          audit (the default)
+deployment-audit --snapshot [read options] > snap.json   record what was read
+deployment-audit --history DIR [--project P] [--html F]  findings over time
+deployment-audit --rules                                 every item, level and how it's checked
+```
+
+| Option | What it does |
+|---|---|
+| `--workspace`, `--project` | narrow the read to one Railway workspace or project |
+| `--env NAME` | the environment to score (default `production`) |
+| `--repo PATH`, `--repos-under DIR` | read local clones for config files and the pointer stub |
+| `--offline FILE` | score a saved snapshot instead of reading Railway |
+| `--values FILE` | your fleet's own values (health check paths, timeouts, critical services) and central declines |
+| `--recorded FILE` | drills recorded by hand: restores, rollbacks |
+| `--save DIR`, `--always` | save the results; `--always` writes even when nothing changed |
+| `--compare FILE` | list what changed since a saved results file |
+| `--html FILE`, `--matrix`, `--json` | reports |
+| `--status` | only the live-state items: is everything up? |
+
+Exit codes:
+- **0:** no required failures.
+- **1:** a required item failed.
+- **2:** the scorecard couldn't run.
+
+## Safe to run
+
+- **It only reads.** Every Railway call is a GraphQL query. A guard test fails the build if a write appears in the source.
+- **It never reads secrets.** Variables are read by name only, and the API answer it uses has no value field. Commit messages are dropped.
+- **It uses your existing login.** It never handles or reads the `railway` CLI's token file.
+- **Responses are size-capped,** and the HTML report loads nothing from the network.
+
+See [SECURITY.md](SECURITY.md).
 
 ## Covers
 
 Railway, GitHub, Cloudflare and Supabase, and nothing else. It isn't tested against other platforms.
+
+## How it fits with other tools
+
+| Tool | Use it with this |
+|---|---|
+| `railway config plan` | compares your repo's IaC with live config; this scores what's live against a standard, fleet-wide |
+| Supabase Advisors | the Supabase section (v4) reports their findings rather than reimplementing them |
+| OpenSSF Scorecard | deeper supply-chain checks per repo; the GitHub section (v2) covers what deployments depend on |
+
+## Where it comes from
+
+One fleet of 28 Railway projects measured its own configuration, failures and CI costs, and turned each lesson into an item. [STANDARD.md §2](STANDARD.md#2-what-the-fleet-says) has the numbers.
 
 ## License
 

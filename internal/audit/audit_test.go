@@ -1,0 +1,290 @@
+package audit
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/railway"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/repo"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/snapshot"
+)
+
+var at = time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
+
+func ip(n int) *int { return &n }
+
+// good is a web service that passes every Railway item that applies to it.
+func good() railway.ServiceInstance {
+	return railway.ServiceInstance{
+		ServiceID: "svc-web", Name: "web", SourceRepo: "example-org/alpha", Builder: "RAILPACK", WatchPatterns: []string{"**", "!docs/**"},
+		StartCommand: "node server.js", HealthcheckPath: "/api/health", HealthcheckTimeout: ip(60),
+		RestartPolicyType: "ALWAYS", DrainingSeconds: ip(30), CustomDomains: []railway.CustomDomain{{Domain: "alpha.example"}},
+		ActiveDeployments: 1, VariableNames: []string{"DATABASE_URL", "NEXT_PUBLIC_SITE_URL"},
+		LatestDeployment: &railway.Deployment{Status: "SUCCESS", CreatedAt: at.Add(-24 * time.Hour), Branch: "main"},
+	}
+}
+
+func fleetOf(svcs ...railway.ServiceInstance) *railway.Fleet {
+	return &railway.Fleet{Environment: "production",
+		Workspaces: []railway.Workspace{{ID: "ws", Name: "Example", Policy: &railway.WorkspacePolicy{RestrictPublicTCPProxies: true}}},
+		Projects:   []railway.Project{{ID: "p", Name: "alpha", WorkspaceID: "ws", Environment: &railway.Environment{Services: svcs}}}}
+}
+
+func goodRepo() repo.Repo {
+	return repo.Repo{Path: "/src/alpha", Remote: "example-org/alpha",
+		RailwayConfig: []repo.ConfigFile{{Path: ".railway/railway.ts", Format: "railway.ts", Variables: "unmanaged"}},
+		Stub:          &repo.Stub{File: "AGENTS.md", Ref: "v0.1.0"}}
+}
+
+func runOn(f *railway.Fleet, repos []repo.Repo, v Values) *Results {
+	return Run(snapshot.Build(f, repos, nil, at), v, nil, at)
+}
+
+func find(r *Results, id, service string) (Finding, bool) {
+	for _, f := range r.Findings {
+		if f.ID == id && f.Service == service {
+			return f, true
+		}
+	}
+	return Finding{}, false
+}
+
+func TestGoodServicePasses(t *testing.T) {
+	r := runOn(fleetOf(good()), []repo.Repo{goodRepo()}, DefaultValues())
+	for _, f := range r.Findings {
+		if f.Status != Pass && !(f.ID == "RW-T1" && f.Status == Warn) { // no rollback recorded
+			t.Errorf("%s %s: %s %s", f.ID, f.Target(), f.Status, f.Reason)
+		}
+	}
+	if r.Failed() {
+		t.Error("a passing fleet shouldn't fail")
+	}
+	if r.Fleet.Required.Met != r.Fleet.Required.Total || r.Fleet.Required.Total == 0 {
+		t.Errorf("required score = %s", r.Fleet.Required)
+	}
+}
+
+func TestRules(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*railway.ServiceInstance)
+		id     string
+		want   Status
+	}{
+		{"json config read", func(s *railway.ServiceInstance) { s.ConfigFile = "/railway.json" }, "RW-C2", Fail},
+		{"nixpacks", func(s *railway.ServiceInstance) { s.Builder = "NIXPACKS" }, "RW-B1", Fail},
+		{"no watch patterns", func(s *railway.ServiceInstance) { s.WatchPatterns = nil }, "RW-B3", Fail},
+		{"catch-all patterns", func(s *railway.ServiceInstance) { s.WatchPatterns = []string{"**"} }, "RW-B3", Fail},
+		{"specific paths skip docs", func(s *railway.ServiceInstance) { s.WatchPatterns = []string{"src/**", "go.mod"} }, "RW-B3", Pass},
+		{"leading slash", func(s *railway.ServiceInstance) { s.WatchPatterns = []string{"**", "!/docs/**"} }, "RW-B2", Warn},
+		{"feature branch", func(s *railway.ServiceInstance) { s.LatestDeployment.Branch = "feature/x" }, "RW-G1", Fail},
+		{"npm start", func(s *railway.ServiceInstance) { s.StartCommand = "npm run start" }, "RW-R1", Fail},
+		{"shell start", func(s *railway.ServiceInstance) { s.StartCommand = "sh start.sh" }, "RW-R1", Warn},
+		{"dockerfile start", func(s *railway.ServiceInstance) { s.StartCommand, s.Builder = "", "DOCKERFILE" }, "RW-R1", NotChecked},
+		{"three retries", func(s *railway.ServiceInstance) { s.RestartPolicyType, s.RestartPolicyMaxRetries = "ON_FAILURE", 3 }, "RW-R3", Fail},
+		{"ten retries", func(s *railway.ServiceInstance) { s.RestartPolicyType, s.RestartPolicyMaxRetries = "ON_FAILURE", 10 }, "RW-R3", Pass},
+		{"never on web", func(s *railway.ServiceInstance) { s.RestartPolicyType = "NEVER" }, "RW-R3", Fail},
+		{"no draining", func(s *railway.ServiceInstance) { s.DrainingSeconds = nil }, "RW-R4", Fail},
+		{"no health check", func(s *railway.ServiceInstance) { s.HealthcheckPath = "" }, "RW-H1", Fail},
+		{"homepage health check", func(s *railway.ServiceInstance) { s.HealthcheckPath = "/" }, "RW-H1", Fail},
+		{"long timeout", func(s *railway.ServiceInstance) { s.HealthcheckTimeout = ip(300) }, "RW-H3", Fail},
+		{"unset timeout", func(s *railway.ServiceInstance) { s.HealthcheckTimeout = nil }, "RW-H3", Fail},
+		{"railway domain beside custom", func(s *railway.ServiceInstance) { s.ServiceDomains = []string{"a.up.railway.app"} }, "RW-E1", Fail},
+		{"failed deploy", func(s *railway.ServiceInstance) { s.LatestDeployment.Status = "FAILED" }, "RW-L1", Fail},
+		{"waiting for approval", func(s *railway.ServiceInstance) { s.LatestDeployment.Status = "NEEDS_APPROVAL" }, "RW-L2", Fail},
+		{"stuck building", func(s *railway.ServiceInstance) { s.LatestDeployment.Status = "BUILDING" }, "RW-L3", Fail},
+		{"nothing serving", func(s *railway.ServiceInstance) { s.ActiveDeployments = 0 }, "RW-L4", Fail},
+		{"stale", func(s *railway.ServiceInstance) { s.LatestDeployment.CreatedAt = at.Add(-400 * 24 * time.Hour) }, "RW-L5", Fail},
+		{"no deployment", func(s *railway.ServiceInstance) { s.LatestDeployment = nil }, "RW-L1", NotChecked},
+		{"secret in client build", func(s *railway.ServiceInstance) {
+			s.VariableNames = append(s.VariableNames, "NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY")
+		}, "X-6", Fail},
+	}
+	for _, c := range cases {
+		s := good()
+		d := *s.LatestDeployment
+		s.LatestDeployment = &d
+		c.mutate(&s)
+		r := runOn(fleetOf(s), []repo.Repo{goodRepo()}, DefaultValues())
+		f, ok := find(r, c.id, "web")
+		if !ok || f.Status != c.want {
+			t.Errorf("%s: %s = %v (%s), want %s", c.name, c.id, f.Status, f.Reason, c.want)
+		}
+		if (f.Status == Fail || f.Status == Warn) && f.Fix == "" {
+			t.Errorf("%s: a failing finding should carry its fix", c.name)
+		}
+	}
+}
+
+func TestKinds(t *testing.T) {
+	db := railway.ServiceInstance{Name: "db", SourceImage: "postgres:17", RestartPolicyType: "ALWAYS",
+		TCPProxies:       []railway.TCPProxy{{Domain: "proxy.example", ProxyPort: 1, ApplicationPort: 5432}},
+		LatestDeployment: &railway.Deployment{Status: "SUCCESS", CreatedAt: at}}
+	cron := railway.ServiceInstance{Name: "job", SourceRepo: "example-org/alpha", CronSchedule: "0 3 * * *", RestartPolicyType: "NEVER",
+		ServiceDomains: []string{"job.up.railway.app"}, Builder: "RAILPACK", LatestDeployment: &railway.Deployment{Status: "SUCCESS", CreatedAt: at, Branch: "main"}}
+	r := runOn(fleetOf(db, cron), nil, DefaultValues())
+	checks := []struct {
+		id, svc string
+		want    Status
+	}{
+		{"RW-V1", "db", Fail}, {"RW-I1", "db", Warn}, {"RW-R3", "job", Pass}, {"RW-E2", "job", Fail}, {"RW-C1", "job", NotChecked},
+	}
+	for _, c := range checks {
+		if f, ok := find(r, c.id, c.svc); !ok || f.Status != c.want {
+			t.Errorf("%s %s = %v (%s), want %s", c.id, c.svc, f.Status, f.Reason, c.want)
+		}
+	}
+	for _, id := range []string{"RW-H1", "RW-L4", "RW-R1", "RW-C2"} {
+		if _, ok := find(r, id, "db"); ok {
+			t.Errorf("%s shouldn't apply to a database", id)
+		}
+	}
+}
+
+func TestImagePin(t *testing.T) {
+	cases := map[string]Status{
+		"redis:8": Warn, "alpine:3.20": Warn, "alpine:latest": Fail, "alpine": Fail, "postgres:17.6.1": Pass,
+		"ghcr.io/example/function-bun:1.4.4": Pass, "ghcr.io/x/y@sha256:abc": Pass, "registry:5000/x/y": Fail, "nginx:stable": Warn,
+	}
+	for img, want := range cases {
+		if got, why := imagePin(img); got != want {
+			t.Errorf("imagePin(%q) = %s (%s), want %s", img, got, why, want)
+		}
+	}
+}
+
+func TestVolumesWorkspaceProjects(t *testing.T) {
+	f := fleetOf(good())
+	f.Projects[0].Environment.Volumes = []railway.Volume{
+		{ServiceID: "", MountPath: "/data", BackupSchedules: []railway.BackupSchedule{}},
+		{MountPath: "/kept", BackupSchedules: []railway.BackupSchedule{{Kind: "DAILY", Cron: "0 3 * * *"}}},
+		{MountPath: "/unknown"},
+	}
+	f.Workspaces[0].Policy = nil
+	f.Workspaces = append(f.Workspaces, railway.Workspace{ID: "ws2", Name: "Other", Policy: &railway.WorkspacePolicy{}})
+	f.Projects = append(f.Projects, railway.Project{ID: "p2", Name: "alpha", WorkspaceID: "ws2", Environment: &railway.Environment{}})
+	r := runOn(f, nil, DefaultValues())
+	// Two workspaces both have a project named alpha, so findings carry the workspace.
+	want := map[string]Status{"RW-V2 · alpha (Example):/data": Fail, "RW-V2 · alpha (Example):/kept": Pass, "RW-V2 · alpha (Example):/unknown": NotChecked,
+		"RW-F1 · alpha (Other)":     Fail,
+		"RW-E3 · workspace Example": NotChecked, "RW-E3 · workspace Other": Fail}
+	got := map[string]Status{}
+	for _, f := range r.Findings {
+		got[f.Key()] = f.Status
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s = %q, want %s", k, got[k], w)
+		}
+	}
+	dup, empty := 0, 0
+	for _, f := range r.Findings {
+		if f.ID == "RW-F2" && f.Status == Fail {
+			dup++
+		}
+		if f.ID == "RW-F1" && f.Status == Fail {
+			empty++
+		}
+	}
+	if dup != 2 || empty != 1 {
+		t.Errorf("duplicate-name failures %d (want 2), empty-project failures %d (want 1)", dup, empty)
+	}
+}
+
+func TestRepoItems(t *testing.T) {
+	cases := []struct {
+		name string
+		r    repo.Repo
+		id   string
+		want Status
+	}{
+		{"json only", repo.Repo{Path: "/src/alpha", Remote: "example-org/alpha", RailwayConfig: []repo.ConfigFile{{Path: "railway.json", Format: "railway.json"}}}, "RW-C1", Fail},
+		{"no config", repo.Repo{Path: "/src/alpha", Remote: "example-org/alpha"}, "RW-C1", Fail},
+		{"managed variables", repo.Repo{Path: "/src/alpha", Remote: "example-org/alpha", RailwayConfig: []repo.ConfigFile{{Path: ".railway/railway.ts", Format: "railway.ts", Variables: "managed"}}}, "RW-C3", Fail},
+		{"unstated variables", repo.Repo{Path: "/src/alpha", Remote: "example-org/alpha", RailwayConfig: []repo.ConfigFile{{Path: ".railway/railway.ts", Format: "railway.ts"}}}, "RW-C3", Warn},
+		{"no stub", repo.Repo{Path: "/src/alpha", Remote: "example-org/alpha"}, "RW-F3", Fail},
+		{"stub on main", repo.Repo{Path: "/src/alpha", Remote: "example-org/alpha", Stub: &repo.Stub{File: "CLAUDE.md", Ref: "main"}}, "RW-F3", Warn},
+	}
+	for _, c := range cases {
+		r := runOn(fleetOf(good()), []repo.Repo{c.r}, DefaultValues())
+		var got Finding
+		for _, f := range r.Findings {
+			if f.ID == c.id {
+				got = f
+			}
+		}
+		if got.Status != c.want {
+			t.Errorf("%s: %s = %q (%s), want %s", c.name, c.id, got.Status, got.Reason, c.want)
+		}
+	}
+}
+
+func TestDeclines(t *testing.T) {
+	s := good()
+	s.HealthcheckPath = ""
+	s.RestartPolicyType, s.RestartPolicyMaxRetries = "ON_FAILURE", 3
+	s.DrainingSeconds = nil
+	rp := goodRepo()
+	rp.Stub.Declines = []repo.Decline{{ID: "RW-H1", Service: "web", Reason: "no HTTP server"}, {ID: "RW-R3", Service: "other", Reason: "not this service"}}
+	v := DefaultValues()
+	v.Declines = []CentralDecline{
+		{ID: "RW-R4", Target: "alpha/web", Reason: "short requests only"},
+		{ID: "RW-R3", Target: "alpha", Reason: "lapsed", Until: "2026-01-01"},
+	}
+	r := runOn(fleetOf(s), []repo.Repo{rp}, v)
+	want := map[string]Status{"RW-H1": Declined, "RW-R4": Declined, "RW-R3": Fail}
+	for id, w := range want {
+		f, _ := find(r, id, "web")
+		if f.Status != w {
+			t.Errorf("%s = %s (%s), want %s", id, f.Status, f.Reason, w)
+		}
+	}
+	if f, _ := find(r, "RW-H1", "web"); !strings.Contains(f.Reason, "AGENTS.md") || f.Fix != "" {
+		t.Errorf("a decline should say where it's written and carry no fix: %+v", f)
+	}
+	if !r.Failed() {
+		t.Error("RW-R3 still fails, so the run should fail")
+	}
+}
+
+func TestNextLevelAndRecorded(t *testing.T) {
+	v := DefaultValues()
+	v.Critical = []string{"alpha/web"}
+	rec := Recorded{"alpha/web": {"RW-T1": {Date: "2026-10-01"}}}
+	r := Run(snapshot.Build(fleetOf(good()), nil, nil, at), v, rec, at)
+	if f, _ := find(r, "RW-N1", "web"); f.Status != Warn {
+		t.Errorf("RW-N1 = %s; a next-level item warns, never fails", f.Status)
+	}
+	if f, _ := find(r, "RW-T1", "web"); f.Status != Pass {
+		t.Errorf("RW-T1 = %s (%s)", f.Status, f.Reason)
+	}
+	if r.Failed() {
+		t.Error("next-level items must not fail the run")
+	}
+}
+
+func TestLoadValuesRejectsUnknownFields(t *testing.T) {
+	p := t.TempDir() + "/v.json"
+	writeFile(t, p, `{"healthPaths":["/api/health"],"drainingMinimum":30}`)
+	if _, err := LoadValues(p); err == nil {
+		t.Error("a misspelled field should be an error, not silently ignored")
+	}
+	writeFile(t, p, `{"healthPaths":["/api/health"],"declines":[{"id":"RW-N1","target":"alpha"}]}`)
+	if _, err := LoadValues(p); err == nil {
+		t.Error("a decline without a reason should be an error")
+	}
+	writeFile(t, p, `{"healthPaths":["/api/health","/healthz"],"healthTimeoutMax":60}`)
+	v, err := LoadValues(p)
+	if err != nil || v.HealthTimeoutMax != 60 || v.DrainingMin != 30 || len(v.HealthPaths) != 2 {
+		t.Errorf("values = %+v, err %v; unset fields keep their defaults", v, err)
+	}
+}
+
+func writeFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

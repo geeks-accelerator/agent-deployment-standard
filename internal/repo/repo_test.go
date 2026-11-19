@@ -120,3 +120,71 @@ func TestDiscover(t *testing.T) {
 		t.Errorf("Discover = %v", rel)
 	}
 }
+
+func TestStubAndDeclines(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"CLAUDE.md": "# Project\n\nNothing about deployment here.\n",
+		"AGENTS.md": `# Deployment
+
+This project follows the Agent Deployment Standard:
+https://github.com/example-org/agent-deployment-standard/blob/v1.2.0/STANDARD.md
+
+Declined items, with reasons:
+- RW-N1: one replica is load-bearing; the rate limiter is in memory
+- RW-H3 (worker): migrations run at startup and take up to four minutes
+* X-6: not a real decline, but a valid list marker
+- not an item
+
+Project-specific notes:
+- RW-B3: this is a note, not a decline
+`,
+		".railway/railway.ts": "export default defineRailway(() => project(\"x\", { variables: { managed: false }, resources: [] }))",
+	})
+	r, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := r.Stub
+	if s == nil || s.File != "AGENTS.md" || s.Ref != "v1.2.0" {
+		t.Fatalf("stub = %+v", s)
+	}
+	want := []Decline{
+		{ID: "RW-N1", Reason: "one replica is load-bearing; the rate limiter is in memory"},
+		{ID: "RW-H3", Service: "worker", Reason: "migrations run at startup and take up to four minutes"},
+		{ID: "X-6", Reason: "not a real decline, but a valid list marker"},
+	}
+	if len(s.Declines) != len(want) {
+		t.Fatalf("declines = %+v", s.Declines)
+	}
+	for i := range want {
+		if s.Declines[i] != want[i] {
+			t.Errorf("decline %d = %+v, want %+v", i, s.Declines[i], want[i])
+		}
+	}
+	if len(r.RailwayConfig) != 1 || r.RailwayConfig[0].Variables != "unmanaged" {
+		t.Errorf("railway config = %+v", r.RailwayConfig)
+	}
+}
+
+func TestIaCVariables(t *testing.T) {
+	root := t.TempDir()
+	cases := map[string]string{
+		"variables: { managed: true }":         "managed",
+		"variables={'managed': False}":         "unmanaged",
+		"Variables: Variables{Managed: false}": "unmanaged",
+		"no mention":                           "",
+	}
+	for body, want := range cases {
+		p := filepath.Join(root, "railway.ts")
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := iacVariables(p); got != want {
+			t.Errorf("iacVariables(%q) = %q, want %q", body, got, want)
+		}
+	}
+	if s := findStub(t.TempDir()); s != nil {
+		t.Errorf("a repo with no stub should have none: %+v", s)
+	}
+}

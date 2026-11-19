@@ -28,11 +28,12 @@ type Snapshot struct {
 // Link ties a Railway service to the GitHub repo it deploys from and, when
 // one was found, its local clone.
 type Link struct {
-	Project string `json:"project"`
-	Service string `json:"service"`
-	Kind    string `json:"kind"`
-	Repo    string `json:"repo,omitempty"` // "owner/name"; empty for image-based or uploaded services
-	Path    string `json:"path,omitempty"` // local clone; empty when none was found
+	ProjectID string `json:"projectId,omitempty"`
+	Project   string `json:"project"`
+	Service   string `json:"service"`
+	Kind      string `json:"kind"`
+	Repo      string `json:"repo,omitempty"` // "owner/name"; empty for image-based or uploaded services
+	Path      string `json:"path,omitempty"` // local clone; empty when none was found
 }
 
 // Build classifies every service and links it to its clone.
@@ -73,7 +74,7 @@ func Build(fleet *railway.Fleet, repos []repo.Repo, problems []railway.Problem, 
 			svc := &p.Environment.Services[si]
 			svc.Kind = classify.Railway(*svc)
 			s.Links = append(s.Links, Link{
-				Project: p.Name, Service: svc.Name, Kind: svc.Kind,
+				ProjectID: p.ID, Project: p.Name, Service: svc.Name, Kind: svc.Kind,
 				Repo: svc.SourceRepo, Path: byRemote[strings.ToLower(svc.SourceRepo)],
 			})
 		}

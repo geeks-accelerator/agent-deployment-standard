@@ -51,7 +51,13 @@ type ServiceInstance struct {
 	ConfigFile        string `json:"configFile,omitempty"`        // the json/toml config file Railway read for the latest deploy
 	ConfigFileSetting string `json:"configFileSetting,omitempty"` // the dashboard's Config File Path
 
+	// SettingsSource says where the settings below came from: "deploy
+	// manifest" (what the latest deployment ran with) or "service settings".
+	SettingsSource string `json:"settingsSource"`
+
 	Builder                 string   `json:"builder"`
+	BuildEnvironment        string   `json:"buildEnvironment,omitempty"`
+	DockerfilePath          string   `json:"dockerfilePath,omitempty"`
 	WatchPatterns           []string `json:"watchPatterns,omitempty"`
 	StartCommand            string   `json:"startCommand,omitempty"`
 	HealthcheckPath         string   `json:"healthcheckPath,omitempty"`
