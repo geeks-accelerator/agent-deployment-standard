@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.0 (2026-11-19)
+
+The HTML report's Capacity section. Nothing can newly fail; the standard is unchanged at 0.9.
+
+- **Storage:** every volume and Supabase disk, fullest first, with its change since the previous saved run and, for volumes, a rough "full in" from the growth rate (needs runs a day or more apart).
+- **Railway services:** 30-day CPU and memory (peak and 95th percentile), replicas and p95 latency, largest memory first. Hints: idle for the window, replicas all idle, memory peak up by half (often a leak).
+- **Supabase databases:** memory and swap, connections, cache hit ratio and average query time at the run, and the deadlocks, rollbacks, commits and temp-file spill since the previous run. A total that went down is reported as a stats reset.
+- **Railway usage:** each project's estimated CPU and memory as monthly averages, and network out, with a hint when one is up by half.
+- Only the HTML report shows capacity; the Markdown status page, usually committed, doesn't.
+- Sizes are decimal GB, as the Railway and Supabase dashboards show them, in the report and in SB-D1 and SB-D2's reasons.
+- Each service's replica count is recorded as a measurement.
+
 ## 0.9.0 (2026-11-19)
 
 Supabase health from the metrics scrape. **Can newly fail:** nothing required; SB-D4 and SB-P2 to SB-P4 (recommended) can warn. Standard version 0.9.

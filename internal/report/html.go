@@ -66,6 +66,7 @@ type htmlData struct {
 	Generated  string
 	ProjectSel []string
 	ByItem     []ItemGroup
+	Capacity   Capacity
 }
 
 // HTML writes one self-contained report. runs, when given, adds trends and
@@ -76,8 +77,10 @@ func HTML(w io.Writer, r *audit.Results, runs []*audit.Results) error {
 		Generated: r.TakenAt.UTC().Format("2006-01-02 15:04Z")}
 
 	open := map[string]time.Time{}
+	d.Capacity = CapacityOf(r, nil)
 	if len(runs) > 0 {
 		past := dedupe(runs, r)
+		d.Capacity = CapacityOf(r, previousWithMeasurements(past))
 		all := append(append([]*audit.Results{}, past...), r)
 		for _, e := range history.Timeline(all) {
 			if e.OpenSince != nil {

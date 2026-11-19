@@ -786,6 +786,11 @@ func (c *checker) health(project string, s railway.ServiceInstance, web bool) {
 		measure("cpu_peak_vcpu", u.CPUPeak)
 		measure("cpu_p95_vcpu", u.CPUP95)
 		measure("cpu_limit_vcpu", u.CPULimit)
+		replicas := 1
+		if s.NumReplicas != nil && *s.NumReplicas > 0 {
+			replicas = *s.NumReplicas
+		}
+		measure("replicas", float64(replicas))
 		st := Pass
 		if pct >= float64(c.v.MemoryWarnPercent) {
 			st = Warn

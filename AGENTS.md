@@ -2,7 +2,7 @@
 
 This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments, scores them against the standard, saves the results over time, and writes text, JSON, Markdown and HTML reports. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
 
-**Status:** v0.9, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
+**Status:** v0.10, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Layout
 
@@ -34,7 +34,7 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
   - `supabase.go`: the Supabase checks and X-4, filed under the Railway project that uses each database;
   - `audit.go`: findings, scores, declines, fleet values and recorded drills.
 - `internal/history/`: results files (`--save`, compact JSON), timelines and `Compare`. A run is skipped when its findings match the latest saved run and that run is under a day old.
-- `internal/report/`: text, Markdown matrix, and the HTML report (`report.html.tmpl`, embedded).
+- `internal/report/`: text, Markdown matrix, and the HTML report (`report.html.tmpl`, embedded). `capacity.go` builds the HTML's Capacity section from this run's measurements and the previous saved run's; it's hints only, never pass or fail.
 - `internal/guard/`: guard tests that keep the code, the standard and the docs in step.
 - `docs/adopting.md`: the steps a project's agent follows. `docs/recipes.md`: snippets per item.
 

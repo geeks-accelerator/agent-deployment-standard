@@ -133,6 +133,39 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; }
 </details>
 {{end}}
 
+{{with .Capacity}}{{if not .Empty}}
+<h2>Capacity</h2>
+<p class="muted">What the measurements say, with hints. Nothing here is pass or fail; the scored items above do that.{{if .Since}} Changes are since the run of {{.Since}}.{{else}} Changes appear once a second run with measurements is saved.{{end}}</p>
+{{if .Storage}}
+<h3>Storage</h3>
+<div class="scroll"><table>
+<tr><th>Volume or disk</th><th>Kind</th><th>Used</th><th>Change</th><th>Full in</th></tr>
+{{range .Storage}}<tr><td>{{.Target}}</td><td>{{.Kind}}</td><td>{{.Used}}<div class="bar"><span style="width: {{.Pct}}%"></span></div></td><td>{{.Change}}</td><td>{{.FullIn}}</td></tr>{{end}}
+</table></div>
+{{end}}
+{{if .Services}}
+<h3 style="margin-top:20px">Railway services, last 30 days</h3>
+<div class="scroll"><table>
+<tr><th>Service</th><th>CPU</th><th>Memory</th><th>Replicas</th><th>p95 latency</th><th>Hints</th></tr>
+{{range .Services}}<tr><td>{{.Target}}</td><td>{{.CPU}}</td><td>{{.Memory}}</td><td class="c">{{.Replicas}}</td><td>{{.Latency}}</td><td class="fix">{{range $i, $h := .Hints}}{{if $i}}; {{end}}{{$h}}{{end}}</td></tr>{{end}}
+</table></div>
+{{end}}
+{{if .Databases}}
+<h3 style="margin-top:20px">Supabase databases, at this run</h3>
+<div class="scroll"><table>
+<tr><th>Database</th><th>Memory</th><th>Connections</th><th>Cache hit</th><th>Average query</th><th>Since the previous run</th><th>Hints</th></tr>
+{{range .Databases}}<tr><td>{{.Target}}</td><td>{{.Memory}}</td><td>{{.Connections}}</td><td>{{.CacheHit}}</td><td>{{.AvgQuery}}</td><td>{{.Since}}</td><td class="fix">{{range $i, $h := .Hints}}{{if $i}}; {{end}}{{$h}}{{end}}</td></tr>{{end}}
+</table></div>
+{{end}}
+{{if .Projects}}
+<h3 style="margin-top:20px">Railway usage this month, as averages</h3>
+<div class="scroll"><table>
+<tr><th>Project</th><th>CPU</th><th>Memory</th><th>Network out</th><th>Change</th></tr>
+{{range .Projects}}<tr><td>{{.Project}}</td><td>{{.CPU}}</td><td>{{.Memory}}</td><td>{{.Network}}</td><td>{{.Change}}</td></tr>{{end}}
+</table></div>
+{{end}}
+{{end}}{{end}}
+
 <h2>What the scorecard can't check</h2>
 <p class="muted">A high score isn't full coverage. These items need a test in the project's CI, or a person reading the code.</p>
 <ul class="plain">{{range .CantCheck}}<li><code>{{.ID}}</code> {{.Title}} <span class="muted">({{.Level}}, {{range $i, $c := .CheckedBy}}{{if $i}}, {{end}}{{$c}}{{end}})</span></li>{{end}}</ul>

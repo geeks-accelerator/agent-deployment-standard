@@ -239,7 +239,8 @@ func (c *checker) dbHealth(project, subject string, p supabase.Project, source s
 	}
 }
 
-func gb(b int64) float64 { return float64(b) / (1 << 30) }
+// gb is decimal gigabytes, as Supabase's dashboard shows them.
+func gb(b int64) float64 { return float64(b) / 1e9 }
 
 // ago is a rough age, such as "20 hours ago" or "3 days ago".
 func ago(d time.Duration) string {

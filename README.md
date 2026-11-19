@@ -2,7 +2,7 @@
 
 **A deployment standard your coding agents follow: Railway, GitHub, Cloudflare and Supabase.** It comes with a read-only scorecard, `deployment-audit`, that checks your live deployments against it, tracks findings over time, and writes a report you can open in a browser.
 
-> **Status: pre-release (v0.9).** Railway, GitHub, Cloudflare and Supabase are scored.
+> **Status: pre-release (v0.10).** Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Quick start
 
@@ -51,7 +51,7 @@ To switch a project over, give its coding agent one line:
   - `--save history/` keeps one results file per run, and skips the write when nothing changed.
   - `--history history/` shows when each finding first failed, when it was fixed, and whether it came back.
 - **Writes reports:**
-  - `--html report.html` is one self-contained page;
+  - `--html report.html` is one self-contained page. Its Capacity section shows storage use and growth, each Railway service's CPU, memory and latency, each Supabase database's readings and what changed since the previous saved run, and Railway's usage estimates, with hints such as idle services or memory that's climbing. The Markdown status page leaves capacity out, since it's usually committed;
   - `--matrix` is a Markdown status page for agents;
   - `--json` is for scripts.
 

@@ -128,7 +128,7 @@ func TestSupabaseRules(t *testing.T) {
 		{"read-only fails whatever the disk says", sbCase{project: func(p *supabase.Project) { p.ReadOnly = &yes }}, "SB-D1", Fail},
 		{"disk unread", sbCase{project: func(p *supabase.Project) { p.Disk = nil }}, "SB-D1", NotChecked},
 		{"disk unread with the CLI", sbCase{source: "cli", project: func(p *supabase.Project) { p.Disk, p.Compute = nil, nil }}, "SB-D1", NotChecked},
-		{"autoscale near the default 200 GB", sbCase{project: func(p *supabase.Project) { p.Disk.SizeBytes = 170 << 30 }}, "SB-D2", Warn},
+		{"autoscale near the default 200 GB", sbCase{project: func(p *supabase.Project) { p.Disk.SizeBytes = 165_000_000_000 }}, "SB-D2", Warn},
 		{"autoscale near the project's maximum", sbCase{project: func(p *supabase.Project) { p.Disk.AutoscaleMaxGB = ip64(8) }}, "SB-D2", Fail},
 		{"autoscale with room", sbCase{}, "SB-D2", Pass},
 		{"Free plan has no autoscale", sbCase{project: func(p *supabase.Project) { nano := "ci_nano"; p.Compute = &nano }}, "SB-D2", ""},
