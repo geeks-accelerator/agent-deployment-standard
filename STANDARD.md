@@ -337,13 +337,18 @@ These items apply to the zones that serve Railway custom domains. With a read-on
 - **Railway's documentation says to use Full, not Full (strict),** for proxied custom domains: strict "won't work as intended" and can stop Railway issuing certificates. So the scorecard passes Full, warns on strict, and fails Flexible or Off.
 - Behind the proxy, Railway may show a domain's certificate as "issuing" indefinitely. That's expected (X-11).
 
-**CF-S2 HTTPS always, TLS 1.2 minimum.** Required, zones serving Railway domains. *Why: TLS 1.0 and 1.1 are deprecated, and Cloudflare still accepts them by default.* Turn on Always Use HTTPS, and set the minimum TLS version to 1.2.
+**CF-S2 HTTPS always, TLS 1.2 minimum.** Required, zones serving Railway domains. *Why: TLS 1.0 and 1.1 are deprecated, and Cloudflare still accepts them by default.*
+- Set the minimum TLS version to 1.2.
+- HTTPS counts as enforced when Always Use HTTPS is on, *or* when every domain in the zone already redirects HTTP to HTTPS at the origin, as Railway does.
 
-**CF-S3 HSTS is on.** Recommended. *Why: without it, a visitor's first request can be downgraded to HTTP.* Turn it on once every hostname in the zone serves HTTPS.
+**CF-S3 HSTS is on.** Recommended. *Why: without it, a visitor's first request can be downgraded to HTTP.* Turn it on once every hostname in the zone serves HTTPS. A zone also passes when every domain sends the header from the origin.
 
 **CF-D1 DNSSEC is on.** Recommended. *Why: it stops forged DNS answers from sending visitors elsewhere.* Add the DS record at the registrar.
 
-**CF-K1 Cache rules never cache API paths, or every path.** Required. *Why: a cached API response or logged-in page is served to the next visitor.* Limit cache rules to static paths or file extensions.
+**CF-K1 Cache rules never cache API paths, or every path.** Required. *Why: a cached API response or logged-in page is served to the next visitor.*
+- Limit cache rules to static paths, file extensions, or HTML for anonymous visitors, and exclude `/api`.
+- Only rules that apply to a Railway domain's host count. A rule for another host, such as a media subdomain, doesn't.
+- A static site that deliberately caches everything declines this in writing.
 
 **CF-K2 robots.txt changes are purged.** Recommended. Checked by review. Cloudflare caches robots.txt, so purge it after a change. Leave Cloudflare's managed robots.txt off.
 
@@ -377,7 +382,11 @@ Planned:
 
 **X-1 Railway custom domains are proxied to their target.** Required, Railway custom domains. *Why: a DNS-only domain bypasses Cloudflare's protections, and a record pointing at an old target serves a different service, or nothing.* With a token, the scorecard checks that the record is proxied and points at the target Railway shows for the domain. Without one, it checks from outside that the domain resolves to Cloudflare. A domain kept DNS-only on purpose is declined in writing.
 
-**X-2 No DNS record points at a Railway target that's gone.** Required, zones serving Railway domains. *Why: a dangling record invites a subdomain takeover.* The check flags any CNAME to `*.railway.app` that no production service's custom domain uses. A record serving a non-production environment is declined in writing.
+**X-2 No DNS record points at a Railway target that's gone.** Required, every zone the token can read, including retired projects' zones. *Why: a dangling record invites a subdomain takeover.*
+- The check flags any CNAME to `*.railway.app` that no production service's custom domain uses, and probes it from outside.
+- Railway's "Application not found" answer fails it.
+- A Cloudflare redirect answering first only warns, because nothing reaches the dead target today. Point the record at a placeholder anyway.
+- A record serving a non-production environment is declined in writing.
 
 **X-3 Cloudflare doesn't cache the health check.** Required, web services behind Cloudflare. *Why: a cached health check keeps answering "ok" after the service is down.*
 

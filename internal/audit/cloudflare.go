@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 
@@ -121,19 +122,36 @@ func (c *checker) cloudflare() {
 			add("CF-S1", Fail, "SSL mode "+orDefault(api.SSL, "unknown")+": Flexible sends plaintext to the origin and loops on Railway's HTTPS redirect", api.SSL)
 		}
 
-		// CF-S2: HTTPS always, TLS 1.2 minimum.
+		// What the zone's domains do from outside, whatever the setting says.
+		allRedirect, allHSTS := len(zp) > 0, len(zp) > 0
+		var noHSTS []string
+		for _, p := range zp {
+			if !p.HTTPSRedirect {
+				allRedirect = false
+			}
+			if !p.HSTS {
+				allHSTS = false
+				noHSTS = append(noHSTS, p.Domain)
+			}
+		}
+
+		// CF-S2: HTTPS always, TLS 1.2 minimum. HTTPS is met by Cloudflare's
+		// setting or by the origin redirecting every domain (Railway does).
 		switch {
 		case api != nil:
 			var bad []string
-			if api.AlwaysHTTPS != "on" {
-				bad = append(bad, "Always Use HTTPS is "+orDefault(api.AlwaysHTTPS, "unset"))
+			if api.AlwaysHTTPS != "on" && !allRedirect {
+				bad = append(bad, "Always Use HTTPS is "+orDefault(api.AlwaysHTTPS, "unset")+" and not every domain redirects to HTTPS")
 			}
 			if api.MinTLS < "1.2" {
 				bad = append(bad, "minimum TLS is "+orDefault(api.MinTLS, "unset"))
 			}
-			if len(bad) > 0 {
+			switch {
+			case len(bad) > 0:
 				add("CF-S2", Fail, strings.Join(bad, "; "), strings.Join(bad, "; "))
-			} else {
+			case api.AlwaysHTTPS != "on":
+				add("CF-S2", Pass, "TLS 1.2 minimum; HTTPS enforced by the origin's redirect", "")
+			default:
 				add("CF-S2", Pass, "HTTPS always, TLS 1.2 minimum", "")
 			}
 		case len(zp) == 0:
@@ -168,12 +186,18 @@ func (c *checker) cloudflare() {
 			}
 		}
 
-		// CF-S3: HSTS.
+		// CF-S3: HSTS, from Cloudflare's setting or from the origin's header.
 		switch {
 		case api != nil && api.HSTS:
 			add("CF-S3", Pass, "HSTS is on", "on")
+		case allHSTS:
+			add("CF-S3", Pass, "every domain sends HSTS from the origin", "origin")
 		case api != nil:
-			add("CF-S3", Fail, "HSTS is off", "off")
+			reason := "HSTS is off in Cloudflare"
+			if len(noHSTS) > 0 {
+				reason += ", and these domains don't send it themselves: " + strings.Join(noHSTS, ", ")
+			}
+			add("CF-S3", Fail, reason, "off")
 		case len(zp) == 0:
 			add("CF-S3", NotChecked, "no probe answered for this zone's domains", "")
 		default:
@@ -212,6 +236,15 @@ func (c *checker) cloudflare() {
 		default:
 			var bad []string
 			for _, r := range z.api.CacheRules {
+				applies := false
+				for _, d := range z.domains {
+					if matchesHost(r.Expression, d.domain.Domain) {
+						applies = true
+					}
+				}
+				if !applies {
+					continue // a rule for another host, such as a media subdomain
+				}
 				if cachesAll(r) {
 					bad = append(bad, "caches every path: "+r.Expression)
 				} else if cachesAPI(r) {
@@ -225,24 +258,50 @@ func (c *checker) cloudflare() {
 			}
 		}
 
-		// X-2: records pointing at Railway targets no service uses.
-		switch {
-		case z.api == nil || !z.api.RecordsRead:
+		if !cf.TokenUsed {
 			add("X-2", NotChecked, "finding dangling records needs a Cloudflare token with DNS read access", "")
+		}
+	}
+
+	// X-2 covers every zone the token reads: a retired project's zone can
+	// still point at a Railway service that's gone.
+	for i := range cf.Zones {
+		z := &cf.Zones[i]
+		project := ""
+		if rz := zones[strings.ToLower(z.Name)]; rz != nil {
+			project = rz.project
+		}
+		subject := "zone " + z.Name
+		if !z.RecordsRead {
+			c.add("X-2", project, "", subject, NotChecked, "the zone's DNS records couldn't be read", "")
+			continue
+		}
+		var dangling, redirected []string
+		for _, r := range z.Records {
+			content := strings.ToLower(strings.TrimSuffix(r.Content, "."))
+			if r.Type != "CNAME" || !strings.HasSuffix(content, ".railway.app") || targets[content] {
+				continue
+			}
+			entry := r.Name + " -> " + content
+			p, probed := probes[strings.ToLower(r.Name)]
+			switch {
+			case probed && p.RailwayNotFound:
+				dangling = append(dangling, entry+" (Railway answers \"Application not found\")")
+			case probed && p.EdgeRedirect:
+				redirected = append(redirected, entry)
+			default:
+				dangling = append(dangling, entry)
+			}
+		}
+		sort.Strings(dangling)
+		sort.Strings(redirected)
+		switch {
+		case len(dangling) > 0:
+			c.add("X-2", project, "", subject, Fail, "records point at Railway targets no production service uses (dangling, unless they serve another environment): "+strings.Join(dangling, ", "), strings.Join(dangling, ", "))
+		case len(redirected) > 0:
+			c.add("X-2", project, "", subject, Warn, "a Cloudflare redirect answers first, but these records still point at unused Railway targets; point them at a placeholder: "+strings.Join(redirected, ", "), strings.Join(redirected, ", "))
 		default:
-			var dangling []string
-			for _, r := range z.api.Records {
-				content := strings.ToLower(strings.TrimSuffix(r.Content, "."))
-				if r.Type == "CNAME" && strings.HasSuffix(content, ".railway.app") && !targets[content] {
-					dangling = append(dangling, r.Name+" -> "+content)
-				}
-			}
-			if len(dangling) > 0 {
-				sort.Strings(dangling)
-				add("X-2", Fail, "records point at Railway targets no production service uses (dangling, unless they serve another environment): "+strings.Join(dangling, ", "), strings.Join(dangling, ", "))
-			} else {
-				add("X-2", Pass, "every record pointing at Railway belongs to a live service", "")
-			}
+			c.add("X-2", project, "", subject, Pass, "no record points at an unused Railway target", "")
 		}
 	}
 
@@ -309,7 +368,7 @@ func (c *checker) cloudflare() {
 				var hit []string
 				for _, r := range z.api.CacheRules {
 					if r.Enabled && r.Cache != nil && *r.Cache && matchesHost(r.Expression, d.domain.Domain) &&
-						(cachesAll(r) || strings.Contains(r.Expression, d.svc.HealthcheckPath)) {
+						(cachesAll(r) || namesPath(r.Expression, d.domain.Domain, d.svc.HealthcheckPath)) {
 						hit = append(hit, r.Expression)
 					}
 				}
@@ -346,7 +405,22 @@ func cachesAPI(r cloudflare.CacheRule) bool {
 		return false
 	}
 	e := strings.ToLower(r.Expression)
-	return strings.Contains(e, `"/api`) && !strings.Contains(e, "not ")
+	for _, m := range apiPrefix.FindAllStringIndex(e, -1) {
+		if !strings.HasSuffix(strings.TrimRight(e[:m[0]], " ("), "not") {
+			return true // an /api tree the rule includes, not one it excludes
+		}
+	}
+	return false
+}
+
+// apiPrefix matches rules that cover a whole /api tree, not one page under it.
+var apiPrefix = regexp.MustCompile(`starts_with\([^)]*"/api|"/api/?"|/api/\*|matches\s+"\^?/api`)
+
+// namesPath reports whether an expression names exactly this path on host.
+func namesPath(expr, host, path string) bool {
+	quoted := `"` + path + `"`
+	return strings.Contains(expr, quoted) || strings.Contains(expr, `r"https://`+host+path+`"`) ||
+		strings.Contains(expr, `"https://`+host+path+`"`)
 }
 
 // matchesHost reports whether an expression applies to host: it names it, or names no host at all.
@@ -354,5 +428,6 @@ func matchesHost(expr, host string) bool {
 	if !strings.Contains(expr, "http.host") && !strings.Contains(expr, "http.request.full_uri") {
 		return true
 	}
-	return strings.Contains(strings.ToLower(expr), strings.ToLower(host))
+	e, h := strings.ToLower(expr), strings.ToLower(host)
+	return strings.Contains(e, `"`+h+`"`) || strings.Contains(e, "://"+h+"/") || strings.Contains(e, "://"+h+`"`)
 }

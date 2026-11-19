@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.1 (2026-11-19)
+
+From the first run with a Cloudflare token (86 zones). **Can newly fail:** X-2 now covers every zone the token reads, not only zones serving Railway domains. Everything else here only removes false failures.
+
+- **X-2** probes each candidate record from outside. Railway's "Application not found" fails; a Cloudflare redirect answering first only warns.
+- **CF-S2** accepts HTTPS enforced by the origin's redirect, and **CF-S3** accepts HSTS sent by the origin.
+- **CF-K1** counts only rules that apply to a Railway domain's host. It matches `/api` prefixes, not single pages under `/api`, and not rules that exclude `/api`.
+- **X-3** matches the exact health path.
+- **Cache-rule host matching** uses whole host names, so `media.example.com` no longer counts as `example.com`.
+- **Probes** record the HTTPS status, Railway's "Application not found" answer, and Cloudflare-side redirects.
+
 ## 0.4.0 (2026-11-19)
 
 Cloudflare is scored. **Can newly fail:**

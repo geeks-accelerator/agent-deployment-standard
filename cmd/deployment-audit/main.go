@@ -240,6 +240,7 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 	}
 	if strings.Contains(","+r.providers+",", ",cloudflare,") {
 		var domains []string
+		known := map[string]bool{}
 		for _, p := range fleet.Projects {
 			if p.Environment == nil {
 				continue
@@ -247,6 +248,9 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 			for _, s := range p.Environment.Services {
 				for _, d := range s.CustomDomains {
 					domains = append(domains, d.Domain)
+					if d.Target != "" {
+						known[strings.ToLower(d.Target)] = true
+					}
 				}
 			}
 		}
@@ -257,7 +261,7 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 		} else if tok != "" {
 			client = &cloudflare.Client{Token: tok}
 		}
-		cf, cfProblems := collectCloudflare(ctx, client, domains, cloudflare.Options{Probe: true})
+		cf, cfProblems := collectCloudflare(ctx, client, domains, cloudflare.Options{Probe: true, KnownTargets: known})
 		snap.Cloudflare = cf
 		snap.Problems = append(snap.Problems, cfProblems...)
 	}

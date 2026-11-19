@@ -26,7 +26,7 @@ func cfRun(t *testing.T, token bool, mutate func(*cloudflare.Zone, *railway.Serv
 		mutate(&z, &s, f)
 	}
 	if token {
-		f.Zones = []cloudflare.Zone{z}
+		f.Zones = append([]cloudflare.Zone{z}, f.Zones...)
 	}
 	snap := snapshot.Build(fleetOf(s), nil, nil, at)
 	snap.Cloudflare = f
@@ -57,6 +57,14 @@ func TestCloudflareRules(t *testing.T) {
 		{"no token, TLS 1.1 seen from outside", false, func(_ *cloudflare.Zone, _ *railway.ServiceInstance, f *cloudflare.Fleet) { f.Probes[0].TLS11 = true }, "CF-S2", Fail},
 		{"no token, clean from outside", false, nil, "CF-S2", Pass},
 		{"no token, no HSTS header", false, func(_ *cloudflare.Zone, _ *railway.ServiceInstance, f *cloudflare.Fleet) { f.Probes[0].HSTS = false }, "CF-S3", Fail},
+		{"origin redirect counts for Always Use HTTPS", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) { z.AlwaysHTTPS = "off" }, "CF-S2", Pass},
+		{"no redirect anywhere", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, f *cloudflare.Fleet) {
+			z.AlwaysHTTPS, f.Probes[0].HTTPSRedirect = "off", false
+		}, "CF-S2", Fail},
+		{"origin HSTS counts", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) { z.HSTS = false }, "CF-S3", Pass},
+		{"HSTS nowhere", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, f *cloudflare.Fleet) {
+			z.HSTS, f.Probes[0].HSTS = false, false
+		}, "CF-S3", Fail},
 		{"DNSSEC off", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) { z.DNSSEC = "disabled" }, "CF-D1", Fail},
 		{"development mode", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) { z.DevMode = "on" }, "CF-E1", Fail},
 		{"cache everything", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) {
@@ -92,6 +100,67 @@ func TestCloudflareRules(t *testing.T) {
 	}
 	for _, c := range cases {
 		r := cfRun(t, c.token, c.mutate)
+		if got, why := status(r, c.id); got != c.want {
+			t.Errorf("%s: %s = %q (%s), want %s", c.name, c.id, got, why, c.want)
+		}
+	}
+}
+
+// X-2 covers every zone the token reads, not only those serving Railway domains.
+func TestDanglingInAnotherZone(t *testing.T) {
+	r := cfRun(t, true, func(_ *cloudflare.Zone, _ *railway.ServiceInstance, f *cloudflare.Fleet) {
+		f.Zones = []cloudflare.Zone{{Name: "retired.example", RecordsRead: true,
+			Records: []cloudflare.Record{{Name: "app.retired.example", Type: "CNAME", Content: "old.up.railway.app"}}}}
+	})
+	found := false
+	for _, f := range r.Findings {
+		if f.ID == "X-2" && f.Subject == "zone retired.example" {
+			found = f.Status == Fail
+		}
+	}
+	if !found {
+		t.Error("a dangling record in a zone with no Railway domains should fail X-2")
+	}
+}
+
+func TestCloudflareRefinements(t *testing.T) {
+	on := true
+	cases := []struct {
+		name   string
+		mutate func(*cloudflare.Zone, *railway.ServiceInstance, *cloudflare.Fleet)
+		id     string
+		want   Status
+	}{
+		{"edge redirect in front of a dead target", func(z *cloudflare.Zone, _ *railway.ServiceInstance, f *cloudflare.Fleet) {
+			z.Records = append(z.Records, cloudflare.Record{Name: "old.alpha.example", Type: "CNAME", Content: "gone.up.railway.app", Proxied: true})
+			f.Probes = append(f.Probes, cloudflare.Probe{Domain: "old.alpha.example", EdgeRedirect: true, HTTPSStatus: 301})
+		}, "X-2", Warn},
+		{"Railway says application not found", func(z *cloudflare.Zone, _ *railway.ServiceInstance, f *cloudflare.Fleet) {
+			z.Records = append(z.Records, cloudflare.Record{Name: "old.alpha.example", Type: "CNAME", Content: "gone.up.railway.app", Proxied: true})
+			f.Probes = append(f.Probes, cloudflare.Probe{Domain: "old.alpha.example", RailwayNotFound: true, HTTPSStatus: 404})
+		}, "X-2", Fail},
+		{"cache-everything rule for another host is ignored", func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) {
+			z.CacheRules = []cloudflare.CacheRule{{Expression: `(http.host eq "media.alpha.example")`, Cache: &on, Enabled: true}}
+		}, "CF-K1", Pass},
+		{"one docs page under /api isn't the API", func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) {
+			z.CacheRules = []cloudflare.CacheRule{{Expression: `(http.request.uri.path in {"/" "/api/docs" "/feed.xml"})`, Cache: &on, Enabled: true}}
+		}, "CF-K1", Pass},
+		{"excluding /api isn't caching it", func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) {
+			z.CacheRules = []cloudflare.CacheRule{{Expression: `(http.host eq "alpha.example" and ends_with(http.request.uri.path, "/") and not starts_with(http.request.uri.path, "/api/"))`, Cache: &on, Enabled: true}}
+		}, "CF-K1", Pass},
+		{"a /api prefix is the API", func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) {
+			z.CacheRules = []cloudflare.CacheRule{{Expression: `(starts_with(http.request.uri.path, "/api/"))`, Cache: &on, Enabled: true}}
+		}, "CF-K1", Fail},
+		{"health path / isn't any slash", func(z *cloudflare.Zone, s *railway.ServiceInstance, _ *cloudflare.Fleet) {
+			s.HealthcheckPath = "/"
+			z.CacheRules = []cloudflare.CacheRule{{Expression: `(http.request.full_uri wildcard r"https://alpha.example/sitemap.xml")`, Cache: &on, Enabled: true}}
+		}, "X-3", Pass},
+		{"health path named exactly", func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) {
+			z.CacheRules = []cloudflare.CacheRule{{Expression: `(http.request.uri.path eq "/api/health")`, Cache: &on, Enabled: true}}
+		}, "X-3", Fail},
+	}
+	for _, c := range cases {
+		r := cfRun(t, true, c.mutate)
 		if got, why := status(r, c.id); got != c.want {
 			t.Errorf("%s: %s = %q (%s), want %s", c.name, c.id, got, why, c.want)
 		}

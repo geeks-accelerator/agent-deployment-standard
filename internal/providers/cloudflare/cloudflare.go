@@ -81,13 +81,22 @@ type Probe struct {
 	HTTPSRedirect bool     `json:"httpsRedirect"`
 	HSTS          bool     `json:"hsts"`
 	TLS11         bool     `json:"tls11Accepted"`
-	Error         string   `json:"error,omitempty"`
+	HTTPSStatus   int      `json:"httpsStatus,omitempty"`
+	// RailwayNotFound is Railway's own "Application not found" answer: the
+	// name reaches Railway, and no service claims it.
+	RailwayNotFound bool   `json:"railwayNotFound"`
+	EdgeRedirect    bool   `json:"edgeRedirect"` // HTTPS answered with a redirect by Cloudflare itself
+	Error           string `json:"error,omitempty"`
 }
 
 // Options say where the token comes from.
 type Options struct {
 	TokenFile string // default: ~/.config/deployment-audit/cloudflare-token
 	Probe     bool   // probe domains from outside
+	// KnownTargets are the Railway targets live custom domains use. Records
+	// pointing at any other Railway target are probed, to tell a dangling
+	// record from one a Cloudflare redirect answers first.
+	KnownTargets map[string]bool
 }
 
 // DefaultTokenFile is where a token is looked for when none is set.
@@ -195,7 +204,22 @@ func Collect(ctx context.Context, c *Client, domains []string, opts Options) (*F
 		add("cloudflare", "no API token (CLOUDFLARE_API_TOKEN, or "+DefaultTokenFile()+"): zone settings, DNS records and cache rules not read; outside-in probes only")
 	}
 	if opts.Probe {
-		f.Probes = ProbeAll(ctx, domains, 4)
+		names := append([]string{}, domains...)
+		seen := map[string]bool{}
+		for _, d := range domains {
+			seen[strings.ToLower(d)] = true
+		}
+		for _, z := range f.Zones {
+			for _, r := range z.Records {
+				content := strings.ToLower(strings.TrimSuffix(r.Content, "."))
+				name := strings.ToLower(r.Name)
+				if r.Type == "CNAME" && strings.HasSuffix(content, ".railway.app") && !opts.KnownTargets[content] && !seen[name] {
+					seen[name] = true
+					names = append(names, r.Name)
+				}
+			}
+		}
+		f.Probes = ProbeAll(ctx, names, 4)
 	}
 	return f, problems
 }
@@ -392,8 +416,11 @@ func probe(ctx context.Context, domain string) Probe {
 		if err != nil {
 			return nil, err
 		}
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		resp.Body.Close()
+		if strings.Contains(string(body), "Application not found") {
+			p.RailwayNotFound = true
+		}
 		return resp, nil
 	}
 	if resp, err := get("http://" + domain + "/"); err == nil {
@@ -405,6 +432,8 @@ func probe(ctx context.Context, domain string) Probe {
 	}
 	if resp, err := get("https://" + domain + "/"); err == nil {
 		p.HSTS = resp.Header.Get("Strict-Transport-Security") != ""
+		p.HTTPSStatus = resp.StatusCode
+		p.EdgeRedirect = resp.StatusCode/100 == 3 && strings.EqualFold(resp.Header.Get("Server"), "cloudflare") && resp.Header.Get("X-Railway-Request-Id") == "" && resp.Header.Get("X-Railway-Edge") == ""
 	} else if p.Error == "" {
 		p.Error = "https: " + err.Error()
 	}
