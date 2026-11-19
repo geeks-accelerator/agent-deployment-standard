@@ -14,7 +14,7 @@ deployment-audit --repos-under ~/projects
 It needs Go 1.26 or later to build and has no dependencies. It reads Railway with your existing `railway` login (or `RAILWAY_API_TOKEN`), and GitHub with your `gh` login (or `GITHUB_TOKEN`).
 
 For Cloudflare, create a **read-only** API token:
-- **Permissions:** Zone, Zone Settings, DNS, and SSL and Certificates, each set to Read.
+- **Permissions:** Zone, Zone Settings, DNS, SSL and Certificates, and Cache Rules, each set to Read.
 - **Zone resources:** all zones in the account.
 
 Save it to `~/.config/deployment-audit/cloudflare-token` and `chmod 600` the file, or set `CLOUDFLARE_API_TOKEN`. Without a token, each custom domain is still probed from outside: HTTPS redirect, HSTS, TLS 1.1, and whether it's proxied.

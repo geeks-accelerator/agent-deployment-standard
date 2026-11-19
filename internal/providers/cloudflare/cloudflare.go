@@ -309,7 +309,7 @@ func (c *Client) zone(ctx context.Context, z *Zone, add func(string, string)) {
 			}
 		}
 	default:
-		add(scope, fmt.Sprintf("cache rules not readable (HTTP %d; the token may need a Cache Rules read permission)", st))
+		add(scope, fmt.Sprintf("cache rules not readable (HTTP %d; the token needs Cache Rules: Read)", st))
 	}
 }
 
