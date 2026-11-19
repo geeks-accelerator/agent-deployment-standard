@@ -178,3 +178,15 @@ func TestGitHubOnlyGets(t *testing.T) {
 		}
 	}
 }
+
+// The standard version the scorecard reports is the one STANDARD.md states.
+func TestStandardVersionMatches(t *testing.T) {
+	std, _ := os.ReadFile(filepath.Join(root, "STANDARD.md"))
+	m := regexp.MustCompile(`(?m)^\*\*Version:\*\* (\d+\.\d+)`).FindSubmatch(std)
+	if m == nil {
+		t.Fatal(`STANDARD.md needs a "**Version:** X.Y" line`)
+	}
+	if string(m[1]) != audit.StandardVersion {
+		t.Errorf("audit.StandardVersion is %s, but STANDARD.md says %s", audit.StandardVersion, m[1])
+	}
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2 (2026-11-19)
+
+Nothing can newly fail. Reports now name the standard version correctly (0.4); they said 0.1. A guard test keeps `audit.StandardVersion` equal to STANDARD.md's `**Version:**` line.
+
 ## 0.4.1 (2026-11-19)
 
 From the first run with a Cloudflare token (86 zones). **Can newly fail:** X-2 now covers every zone the token reads, not only zones serving Railway domains. Everything else here only removes false failures.
