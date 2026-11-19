@@ -152,3 +152,45 @@ func TestAPIRetriesOnceWhenLimited(t *testing.T) {
 		t.Errorf("%d calls, status %d, %v; want one retry", calls, st, err)
 	}
 }
+
+func TestReadInfra(t *testing.T) {
+	ref := "aaaaaaaaaaaaaaaaaaaa"
+	src := fake{
+		"projects":         `[{"ref":"` + ref + `","name":"beta","status":"ACTIVE_HEALTHY"}]`,
+		"disk/" + ref:      `{"timestamp":"2026-11-19T05:11:43Z","metrics":{"fs_size_bytes":8000,"fs_used_bytes":2000,"fs_avail_bytes":6000}}`,
+		"autoscale/" + ref: `{"growth_percent":null,"min_increment_gb":null,"max_size_gb":null}`,
+		"readonly/" + ref:  `{"enabled":false,"override_enabled":false}`,
+		"addons/" + ref:    `{"selected_addons":[{"type":"compute_instance","variant":{"id":"ci_micro","name":"Micro"}}],"available_addons":[]}`,
+		"metrics/" + ref: "# HELP pg_database_size_bytes Disk space used by the database\n" +
+			"# TYPE pg_database_size_bytes gauge\n" +
+			`pg_database_size_bytes{datname="template1",service_type="db"} 7.5e+06` + "\n" +
+			`pg_database_size_bytes{datname="postgres",service_type="db"} 1.2e+08` + "\n" +
+			`pg_up{service_type="db"} 1` + "\n",
+	}
+	f, _ := Collect(context.Background(), src, 1)
+	p := f.Projects[0]
+	if p.Disk == nil || p.Disk.SizeBytes != 8000 || p.Disk.UsedBytes != 2000 || p.Disk.AutoscaleMaxGB != nil {
+		t.Errorf("disk: %+v", p.Disk)
+	}
+	if p.ReadOnly == nil || *p.ReadOnly || p.Compute == nil || *p.Compute != "ci_micro" {
+		t.Errorf("read-only %v, compute %v", p.ReadOnly, p.Compute)
+	}
+	if p.DatabaseBytes == nil || *p.DatabaseBytes != 1.2e8 {
+		t.Errorf("database size %v; want the postgres database's, not template1's", p.DatabaseBytes)
+	}
+
+	cli, _ := Collect(context.Background(), &CLI{run: func(context.Context, []string) ([]byte, error) {
+		return []byte(`[{"ref":"` + ref + `","name":"beta"}]`), nil
+	}}, 1)
+	if q := cli.Projects[0]; q.Disk != nil || q.Compute != nil || q.DatabaseBytes != nil {
+		t.Errorf("the CLI can't read disk, compute or metrics: %+v", q)
+	}
+}
+
+func TestParseMetrics(t *testing.T) {
+	in := []byte("# comment\nfoo 1\nbar{a=\"x\",b=\"y z\"} 2.5 1700000000\nbar{a=\"w\"} notanumber\nbar 3\n")
+	got := parseMetrics(in, "bar")
+	if len(got) != 2 || got[0].Labels["b"] != "y z" || got[0].Value != 2.5 || got[1].Value != 3 {
+		t.Errorf("parse: %+v", got)
+	}
+}

@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -14,10 +15,14 @@ const sbRef = "abcdefghijklmnopqrst"
 
 func sbProject() supabase.Project {
 	yes, no := true, false
+	micro, dbBytes := "ci_micro", float64(100<<20)
 	return supabase.Project{Ref: sbRef, Name: "alpha-db", Region: "us-west-1", Status: "ACTIVE_HEALTHY", PGVersion: "17.4.1.054",
 		BackupsRead: true, PITR: &no, LastBackup: at.Add(-20 * time.Hour), SSLEnforced: &yes, OpenToAll: &no,
-		Security: &supabase.Lints{}, Performance: &supabase.Lints{}}
+		Security: &supabase.Lints{}, Performance: &supabase.Lints{},
+		Disk: &supabase.Disk{SizeBytes: 8 << 30, UsedBytes: 1 << 30}, ReadOnly: &no, Compute: &micro, DatabaseBytes: &dbBytes}
 }
+
+func ip64(n int) *int { return &n }
 
 type sbCase struct {
 	source  string
@@ -72,8 +77,8 @@ func TestSupabaseGoodPasses(t *testing.T) {
 			t.Errorf("%s %s: %s (%s)", f.ID, f.Target(), f.Status, f.Reason)
 		}
 	}
-	if n != 8 {
-		t.Errorf("got %d Supabase findings, want 8", n)
+	if n != 10 {
+		t.Errorf("got %d Supabase findings, want 10 (SB-D3 applies to the Free plan only)", n)
 	}
 }
 
@@ -114,6 +119,27 @@ func TestSupabaseRules(t *testing.T) {
 		{"unlinked: no X-4", sbCase{repo: func(r *repo.Repo) { r.SupabaseRef = "" }}, "X-4", ""},
 		{"linked by fleet values", sbCase{repo: func(r *repo.Repo) { r.SupabaseRef = "" }, values: func(v *Values) { v.SupabaseLinks = map[string]string{"alpha-db": "alpha"} }}, "X-4", Pass},
 		{"linked by a name that differs only in punctuation", sbCase{repo: func(r *repo.Repo) { r.SupabaseRef = "" }, project: func(p *supabase.Project) { p.Name = "Al-pha" }}, "X-4", Pass},
+		{"disk 85% warns", sbCase{project: func(p *supabase.Project) { p.Disk.UsedBytes = p.Disk.SizeBytes * 85 / 100 }}, "SB-D1", Warn},
+		{"disk 92% fails", sbCase{project: func(p *supabase.Project) { p.Disk.UsedBytes = p.Disk.SizeBytes * 92 / 100 }}, "SB-D1", Fail},
+		{"read-only fails whatever the disk says", sbCase{project: func(p *supabase.Project) { p.ReadOnly = &yes }}, "SB-D1", Fail},
+		{"disk unread", sbCase{project: func(p *supabase.Project) { p.Disk = nil }}, "SB-D1", NotChecked},
+		{"disk unread with the CLI", sbCase{source: "cli", project: func(p *supabase.Project) { p.Disk, p.Compute = nil, nil }}, "SB-D1", NotChecked},
+		{"autoscale near the default 200 GB", sbCase{project: func(p *supabase.Project) { p.Disk.SizeBytes = 170 << 30 }}, "SB-D2", Warn},
+		{"autoscale near the project's maximum", sbCase{project: func(p *supabase.Project) { p.Disk.AutoscaleMaxGB = ip64(8) }}, "SB-D2", Fail},
+		{"autoscale with room", sbCase{}, "SB-D2", Pass},
+		{"Free plan has no autoscale", sbCase{project: func(p *supabase.Project) { nano := "ci_nano"; p.Compute = &nano }}, "SB-D2", ""},
+		{"paid plans have no quota item", sbCase{}, "SB-D3", ""},
+		{"Free plan under quota", sbCase{project: func(p *supabase.Project) { nano := "ci_nano"; p.Compute = &nano }}, "SB-D3", Pass},
+		{"Free plan at 460 MB fails", sbCase{project: func(p *supabase.Project) {
+			nano, b := "ci_nano", float64(460<<20)
+			p.Compute, p.DatabaseBytes = &nano, &b
+		}}, "SB-D3", Fail},
+		{"Free plan, size unread", sbCase{project: func(p *supabase.Project) { nano := "ci_nano"; p.Compute, p.DatabaseBytes = &nano, nil }}, "SB-D3", NotChecked},
+		{"compute unread", sbCase{project: func(p *supabase.Project) { p.Compute = nil }}, "SB-D3", NotChecked},
+		{"disk declined", sbCase{project: func(p *supabase.Project) { p.Disk.UsedBytes = p.Disk.SizeBytes * 95 / 100 },
+			values: func(v *Values) {
+				v.Declines = []CentralDecline{{ID: "SB-D1", Target: "alpha", Reason: "growing it this week"}}
+			}}, "SB-D1", Declined},
 		{"declined centrally", sbCase{project: func(p *supabase.Project) { p.LastBackup = time.Time{} },
 			values: func(v *Values) {
 				v.Declines = []CentralDecline{{ID: "SB-B1", Target: "alpha", Reason: "nightly pg_dump to our own bucket"}}
@@ -148,5 +174,21 @@ func TestSupabaseValuesStable(t *testing.T) {
 		if va[f.Key()] != f.Value {
 			t.Errorf("%s: value changed from %q to %q", f.Key(), va[f.Key()], f.Value)
 		}
+	}
+}
+
+func TestSupabaseDiskMeasurementsAndBackupAge(t *testing.T) {
+	r := sbRun(t, sbCase{})
+	got := map[string]float64{}
+	for _, m := range r.Measurements {
+		got[m.Target()+" "+m.Name] = m.Value
+	}
+	for _, k := range []string{"disk_used_bytes", "disk_size_bytes", "disk_used_pct", "database_bytes"} {
+		if _, ok := got["alpha:supabase alpha-db "+k]; !ok {
+			t.Errorf("missing measurement %s: %v", k, got)
+		}
+	}
+	if _, why := status(r, "SB-B1"); !strings.Contains(why, "20 hours ago") {
+		t.Errorf("SB-B1's reason should give the backup's age: %q", why)
 	}
 }

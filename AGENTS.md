@@ -2,7 +2,7 @@
 
 This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments, scores them against the standard, saves the results over time, and writes text, JSON, Markdown and HTML reports. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
 
-**Status:** v0.6, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
+**Status:** v0.7, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Layout
 
@@ -21,7 +21,7 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
   - The token comes from `CLOUDFLARE_API_TOKEN` or a chmod-600 file, and is never printed.
 - `internal/providers/ratelimit/`: what every transport does on a rate-limit answer: wait once (a minute at most), retry once, never loop.
 - `internal/providers/supabase/`: Supabase, GET only.
-  - With a personal access token, the Management API, advisors included. Without one, the `supabase` CLI's `list` and `get` commands under the person's login, with no advisors.
+  - With a personal access token, the Management API: advisors, disk use, read-only mode, compute size, and the Prometheus metrics scrape (`parseMetrics` keeps only the named series). Without one, the `supabase` CLI's `list` and `get` commands under the person's login, and those report "not checked".
   - A guard test fails if the package names a CLI subcommand that writes.
 - `internal/repo/`: reads a local clone: Railway config files and IaC variable ownership, the linked Supabase project (`supabase/.temp/project-ref`), the pointer stub and its declines, the GitHub remote. `Discover` powers `--repos-under`.
 - `internal/classify/`: service kinds (STANDARD.md §3).

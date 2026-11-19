@@ -2,7 +2,7 @@
 
 **A deployment standard your coding agents follow: Railway, GitHub, Cloudflare and Supabase.** It comes with a read-only scorecard, `deployment-audit`, that checks your live deployments against it, tracks findings over time, and writes a report you can open in a browser.
 
-> **Status: pre-release (v0.6).** Railway, GitHub, Cloudflare and Supabase are scored.
+> **Status: pre-release (v0.7).** Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Quick start
 
@@ -19,9 +19,10 @@ For Cloudflare, create a **read-only** API token:
 
 Save it to `~/.config/deployment-audit/cloudflare-token` and `chmod 600` the file, or set `CLOUDFLARE_API_TOKEN`. Without a token, each custom domain is still probed from outside: HTTPS redirect, HSTS, TLS 1.1, and whether it's proxied.
 
-For Supabase, it runs the `supabase` CLI's read-only commands under your existing login: projects, backups, SSL enforcement and network restrictions. To read the Security and Performance Advisors too, create a scoped access token:
+For Supabase, it runs the `supabase` CLI's read-only commands under your existing login: projects, backups, SSL enforcement and network restrictions. To read the advisors, disk, compute size and metrics too, create a scoped access token:
 - **Resource access:** Organization, with the organizations to audit.
-- **Permissions:** preset "No access", then Read on Projects (account-wide), Project Settings, Advisors, Backups, Network Restrictions and SSL Enforcement. Nothing that reads API keys, secrets or data.
+- **Permissions:** preset "No access", then Read on Projects (account-wide), Project Settings, Advisors, Logs, Backups, Network Restrictions, Read-only Mode, SSL Enforcement, Add-ons and Disk Config. Nothing that reads API keys, secrets or table data.
+- **Logs** is the one to think about: it also allows reading project logs, which can hold user data. The scorecard uses it for the metrics scrape, and never stores log text.
 
 Save it to `~/.config/deployment-audit/supabase-token` (`chmod 600`) or set `SUPABASE_ACCESS_TOKEN`. The scorecard only ever sends GET requests with it.
 

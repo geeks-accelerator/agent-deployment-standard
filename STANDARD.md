@@ -2,7 +2,7 @@
 
 **What it is:** a common standard for how coding agents set up and run deployments on Railway, GitHub, Cloudflare and Supabase. It's built from one fleet's measured configuration and failures, checked against the providers' own documentation (§13), and scored by `deployment-audit`.
 **Scorecard:** `deployment-audit` (see the [README](README.md))
-**Version:** 0.6 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
+**Version:** 0.7 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
 **Last verified:** 2026-11-19
 
 > **Start here**
@@ -387,6 +387,17 @@ Never run `supabase db advisors --linked` from automation: it creates a login ro
 
 **SB-N1 Database connections must use SSL.** Recommended. *Why: without enforcement, a client that forgets `sslmode` sends credentials and data in the clear.* Check that every client connects with SSL before turning it on. The supabase-js client and the REST API already use HTTPS.
 
+**SB-D1 The database disk has headroom.** Required, Supabase projects. *Why: at 95% full Supabase puts the database in read-only mode, and every write fails until there's room.*
+- It warns at 80% of the disk and fails at 90%, the levels RW-V4 uses for volumes.
+- It fails whenever the database is in read-only mode, whatever the disk shows.
+- Paid plans grow the disk on their own at 90%, at most once every 4 hours, so a disk that stays at 90% or more means autoscale isn't keeping up.
+
+**SB-D2 Disk autoscale can still grow.** Recommended, Supabase projects on paid plans. *Why: autoscale stops at its maximum size, and after that the disk fills like a fixed one.* It warns when the disk reaches 80% of the maximum (200 GB unless the project sets another) and fails at 90%.
+
+**SB-D3 Free plan databases stay under quota.** Required, Supabase projects on the Free plan. *Why: past the 500 MB quota a Free project goes read-only, and a full disk stops Postgres until the project upgrades.* It warns at 80% of 500 MB and fails at 90%.
+
+Every run records each project's disk and database sizes as measurements, for growth over time. SB-D1 to SB-D3 need a personal access token with the Disk Config, Read-only Mode, Add-ons and Logs permissions (Logs reads the metrics scrape, which gives the database size).
+
 **SB-C1 config.toml is validated in CI.** Required, repos with `supabase/config.toml`. Checked by test. *Why: a malformed section failed a deploy.* Run `supabase start` or a config check in the CI that already runs on schema changes, not on every push (GH-C1).
 
 **SB-C2 Migrations in the repo match production.** Recommended, repos with `supabase/migrations`. Checked by test. *Why: a migration applied by hand, or one never applied, makes the next deploy fail or drift.* Compare `supabase migration list` against the linked project before deploying a schema change (RW-M1).
@@ -592,6 +603,9 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 | SB-B2 | Point-in-time recovery where loss is costly | N | Supabase projects | score |
 | SB-P1 | The project is running on supported Postgres | R | Supabase projects | score |
 | SB-N1 | Database connections must use SSL | Rec | Supabase projects | score |
+| SB-D1 | The database disk has headroom | R | Supabase projects | score |
+| SB-D2 | Disk autoscale can still grow | Rec | Supabase projects on paid plans | score |
+| SB-D3 | Free plan databases stay under quota | R | Supabase projects on the Free plan | score |
 | SB-C1 | config.toml is validated in CI | R | repos with supabase/config.toml | test |
 | SB-C2 | Migrations in the repo match production | Rec | repos with supabase/migrations | test |
 | SB-T1 | A restore has been practised | N | Supabase projects | recorded |

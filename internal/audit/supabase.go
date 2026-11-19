@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/supabase"
 )
@@ -44,7 +45,7 @@ func (c *checker) supabase() {
 			c.add("SB-P1", project, "", subject, Pass, fmt.Sprintf("running, Postgres %d", major), "postgres "+strconv.Itoa(major))
 		}
 		if paused {
-			for _, id := range []string{"SB-A1", "SB-A2", "SB-B1", "SB-B2", "SB-N1"} {
+			for _, id := range []string{"SB-A1", "SB-A2", "SB-B1", "SB-B2", "SB-N1", "SB-D1"} {
 				c.add(id, project, "", subject, NotChecked, "the project is paused", "")
 			}
 			continue
@@ -64,10 +65,10 @@ func (c *checker) supabase() {
 		default:
 			if p.LastBackup.IsZero() {
 				c.add("SB-B1", project, "", subject, Fail, "Supabase holds no completed backup (the Free plan has none)", "none")
-			} else if c.now.Sub(p.LastBackup).Hours() > 48 {
-				c.add("SB-B1", project, "", subject, Fail, "the last completed backup is from "+p.LastBackup.Format("2006-01-02"), "stale")
+			} else if age := c.now.Sub(p.LastBackup); age.Hours() > 48 {
+				c.add("SB-B1", project, "", subject, Fail, "the last completed backup is from "+p.LastBackup.Format("2006-01-02")+", "+ago(age), "stale")
 			} else {
-				c.add("SB-B1", project, "", subject, Pass, "a completed backup from "+p.LastBackup.Format("2006-01-02"), "daily")
+				c.add("SB-B1", project, "", subject, Pass, "a completed backup from "+p.LastBackup.Format("2006-01-02")+", "+ago(age), "daily")
 			}
 			c.add("SB-B2", project, "", subject, Fail, "point-in-time recovery is off", "off")
 		}
@@ -83,10 +84,88 @@ func (c *checker) supabase() {
 		}
 
 		c.recorded("SB-T1", project, "", subject, project+":"+subject, "restore")
+		c.disk(project, subject, p, sb.Source)
 		if isLinked {
 			c.colocated(project, subject, p)
 		}
 	}
+}
+
+// freeCompute is the Free plan's compute; it has a fixed disk and a database
+// quota. https://supabase.com/docs/guides/platform/database-size
+const (
+	freeCompute    = "ci_nano"
+	freeQuotaBytes = 500 << 20
+	// defaultAutoscaleMaxGB is how far Supabase grows a disk on its own when
+	// the project sets no maximum.
+	defaultAutoscaleMaxGB = 200
+)
+
+// disk runs SB-D1 to SB-D3 and records the disk and database sizes.
+func (c *checker) disk(project, subject string, p supabase.Project, source string) {
+	unread := "the disk couldn't be read"
+	if source == "cli" {
+		unread = "disk, compute and metrics need a personal access token"
+	}
+	free := p.Compute != nil && *p.Compute == freeCompute
+
+	// SB-D1: the disk has headroom, and the database isn't read-only.
+	switch {
+	case p.ReadOnly != nil && *p.ReadOnly:
+		c.add("SB-D1", project, "", subject, Fail, "the database is in read-only mode, so every write fails", "read-only")
+	case p.Disk == nil:
+		c.add("SB-D1", project, "", subject, NotChecked, unread, "")
+	default:
+		pct := 100 * float64(p.Disk.UsedBytes) / float64(p.Disk.SizeBytes)
+		c.measure(project, "", subject, "disk_used_bytes", float64(p.Disk.UsedBytes))
+		c.measure(project, "", subject, "disk_size_bytes", float64(p.Disk.SizeBytes))
+		c.measure(project, "", subject, "disk_used_pct", pct)
+		c.add("SB-D1", project, "", subject, c.headroom(pct),
+			fmt.Sprintf("%.1f of %.1f GB used (%.0f%%)", gb(p.Disk.UsedBytes), gb(p.Disk.SizeBytes), pct), band(pct))
+	}
+
+	// SB-D2: autoscale can still grow the disk. The Free plan doesn't autoscale.
+	switch {
+	case free:
+	case p.Disk == nil:
+		c.add("SB-D2", project, "", subject, NotChecked, unread, "")
+	default:
+		max, set := defaultAutoscaleMaxGB, "Supabase's default maximum"
+		if p.Disk.AutoscaleMaxGB != nil {
+			max, set = *p.Disk.AutoscaleMaxGB, "the project's maximum"
+		}
+		pct := 100 * gb(p.Disk.SizeBytes) / float64(max)
+		c.add("SB-D2", project, "", subject, c.headroom(pct),
+			fmt.Sprintf("the disk is %.1f GB of %s, %d GB (%.0f%%)", gb(p.Disk.SizeBytes), set, max, pct), band(pct))
+	}
+
+	// SB-D3: a Free plan database stays under its quota.
+	if p.DatabaseBytes != nil {
+		c.measure(project, "", subject, "database_bytes", *p.DatabaseBytes)
+	}
+	switch {
+	case p.Compute == nil && source == "cli":
+		c.add("SB-D3", project, "", subject, NotChecked, unread, "")
+	case p.Compute == nil:
+		c.add("SB-D3", project, "", subject, NotChecked, "the compute size couldn't be read, so the plan isn't known", "")
+	case !free:
+	case p.DatabaseBytes == nil:
+		c.add("SB-D3", project, "", subject, NotChecked, "the database size couldn't be read", "")
+	default:
+		pct := 100 * *p.DatabaseBytes / freeQuotaBytes
+		c.add("SB-D3", project, "", subject, c.headroom(pct),
+			fmt.Sprintf("the database is %.0f MB of the Free plan's 500 MB (%.0f%%)", *p.DatabaseBytes/(1<<20), pct), band(pct))
+	}
+}
+
+func gb(b int64) float64 { return float64(b) / (1 << 30) }
+
+// ago is a rough age, such as "20 hours ago" or "3 days ago".
+func ago(d time.Duration) string {
+	if h := int(d.Hours()); h < 48 {
+		return fmt.Sprintf("%d hours ago", h)
+	}
+	return fmt.Sprintf("%d days ago", int(d.Hours()/24))
 }
 
 // advisor scores one advisor: errors fail, warnings warn.

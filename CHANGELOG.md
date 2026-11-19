@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0 (2026-11-19)
+
+Supabase disk checks. **Can newly fail:** SB-D1 and SB-D3 (required), SB-D2 (recommended). Standard version 0.7.
+
+- **SB-D1 The database disk has headroom:** warns at 80% and fails at 90%, the levels volumes use, and fails whenever the database is in read-only mode.
+- **SB-D2 Disk autoscale can still grow:** the disk against autoscale's maximum (200 GB unless the project sets one), on paid plans.
+- **SB-D3 Free plan databases stay under quota:** the database against the Free plan's 500 MB.
+- **The Supabase provider** reads the disk, read-only mode, compute size and the Prometheus metrics scrape with a token. The token needs four more read permissions: Logs, Read-only Mode, Add-ons and Disk Config.
+- **Measurements:** each project's disk and database sizes.
+- **SB-B1's reason** gives the last backup's age.
+
 ## 0.6.0 (2026-11-19)
 
 The first step of capacity checks. **Can newly fail:** RW-V4 (required). Standard version 0.6.

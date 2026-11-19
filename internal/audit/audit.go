@@ -24,7 +24,7 @@ import (
 const SchemaVersion = 2
 
 // StandardVersion is the STANDARD.md version these checks implement.
-const StandardVersion = "0.6"
+const StandardVersion = "0.7"
 
 // Level is how much an item matters.
 type Level string

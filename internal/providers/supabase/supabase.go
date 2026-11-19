@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -53,6 +54,19 @@ type Project struct {
 	OpenToAll   *bool     `json:"openToAll,omitempty"` // network restrictions allow 0.0.0.0/0
 	Security    *Lints    `json:"securityAdvisor,omitempty"`
 	Performance *Lints    `json:"performanceAdvisor,omitempty"`
+
+	// Read with a token only; nil when unread.
+	Disk          *Disk    `json:"disk,omitempty"`
+	ReadOnly      *bool    `json:"readOnly,omitempty"`      // the database is in read-only mode
+	Compute       *string  `json:"compute,omitempty"`       // the compute add-on, such as "ci_micro"; "" when none is selected
+	DatabaseBytes *float64 `json:"databaseBytes,omitempty"` // the postgres database's size, from the metrics scrape
+}
+
+// Disk is the database disk's use, and how far autoscale may grow it.
+type Disk struct {
+	SizeBytes      int64 `json:"sizeBytes"`
+	UsedBytes      int64 `json:"usedBytes"`
+	AutoscaleMaxGB *int  `json:"autoscaleMaxGB,omitempty"` // nil: Supabase's default
 }
 
 // Lints counts an advisor's findings by level, with their titles.
@@ -107,7 +121,7 @@ type Source interface {
 
 // Request names one read, with the project it's about.
 type Request struct {
-	Kind string // projects, backups, ssl, network, security, performance
+	Kind string // projects, backups, ssl, network, security, performance, disk, autoscale, readonly, addons, metrics
 	Ref  string
 }
 
@@ -130,6 +144,11 @@ func (a *API) Get(ctx context.Context, r Request) (int, []byte, error) {
 		"network":     "v1/projects/%s/network-restrictions",
 		"security":    "v1/projects/%s/advisors/security",
 		"performance": "v1/projects/%s/advisors/performance",
+		"disk":        "v1/projects/%s/config/disk/util",
+		"autoscale":   "v1/projects/%s/config/disk/autoscale",
+		"readonly":    "v1/projects/%s/readonly",
+		"addons":      "v1/projects/%s/billing/addons",
+		"metrics":     "v1/projects/%s/analytics/endpoints/metrics",
 	}[r.Kind]
 	if strings.Contains(path, "%s") {
 		path = fmt.Sprintf(path, r.Ref)
@@ -195,7 +214,7 @@ func (c *CLI) Get(ctx context.Context, r Request) (int, []byte, error) {
 		"network":  {"network-restrictions", "get", "--project-ref", r.Ref, "--experimental", "-o", "json"},
 	}[r.Kind]
 	if args == nil {
-		return 404, nil, nil // advisors need the API
+		return 404, nil, nil // advisors, disk, compute and metrics need the API
 	}
 	run := c.run
 	if run == nil {
@@ -350,6 +369,7 @@ func read(ctx context.Context, src Source, p *Project, add func(string, string))
 			p.OpenToAll = &open
 		}
 	}
+	readInfra(ctx, src, p, add)
 	for _, kind := range []string{"security", "performance"} {
 		st, body, err := src.Get(ctx, Request{Kind: kind, Ref: p.Ref})
 		if err != nil || st != 200 {
@@ -391,4 +411,126 @@ func read(ctx context.Context, src Source, p *Project, add func(string, string))
 			p.Performance = out
 		}
 	}
+}
+
+// readInfra reads the disk, read-only mode, compute size and the metrics
+// scrape. The CLI can't, so with it these stay nil.
+func readInfra(ctx context.Context, src Source, p *Project, add func(string, string)) {
+	scope := "supabase " + p.Name
+	get := func(kind string) []byte {
+		st, body, err := src.Get(ctx, Request{Kind: kind, Ref: p.Ref})
+		if err != nil || st != 200 {
+			if src.Name() == "api" {
+				add(scope, fmt.Sprintf("%s not read (HTTP %d) %v", kind, st, err))
+			}
+			return nil
+		}
+		return body
+	}
+	if b := get("disk"); b != nil {
+		var u struct {
+			Metrics struct {
+				Size int64 `json:"fs_size_bytes"`
+				Used int64 `json:"fs_used_bytes"`
+			} `json:"metrics"`
+		}
+		if json.Unmarshal(b, &u) == nil && u.Metrics.Size > 0 {
+			p.Disk = &Disk{SizeBytes: u.Metrics.Size, UsedBytes: u.Metrics.Used}
+			if b := get("autoscale"); b != nil {
+				var a struct {
+					Max *int `json:"max_size_gb"`
+				}
+				if json.Unmarshal(b, &a) == nil {
+					p.Disk.AutoscaleMaxGB = a.Max
+				}
+			}
+		}
+	}
+	if b := get("readonly"); b != nil {
+		var r struct {
+			Enabled bool `json:"enabled"`
+		}
+		if json.Unmarshal(b, &r) == nil {
+			p.ReadOnly = &r.Enabled
+		}
+	}
+	if b := get("addons"); b != nil {
+		var a struct {
+			Selected []struct {
+				Type    string `json:"type"`
+				Variant struct {
+					ID string `json:"id"`
+				} `json:"variant"`
+			} `json:"selected_addons"`
+		}
+		if json.Unmarshal(b, &a) == nil {
+			c := ""
+			for _, x := range a.Selected {
+				if x.Type == "compute_instance" {
+					c = x.Variant.ID
+				}
+			}
+			p.Compute = &c
+		}
+	}
+	if b := get("metrics"); b != nil {
+		for _, s := range parseMetrics(b, "pg_database_size_bytes") {
+			if s.Labels["datname"] == "postgres" {
+				v := s.Value
+				p.DatabaseBytes = &v
+			}
+		}
+	}
+}
+
+// sample is one line of a Prometheus scrape.
+type sample struct {
+	Name   string
+	Labels map[string]string
+	Value  float64
+}
+
+// parseMetrics reads the Prometheus text format and keeps the named series
+// only. It skips comments and any line it can't read.
+func parseMetrics(b []byte, names ...string) []sample {
+	want := map[string]bool{}
+	for _, n := range names {
+		want[n] = true
+	}
+	var out []sample
+	for _, line := range strings.Split(string(b), "\n") {
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		name, rest := line, ""
+		if i := strings.IndexAny(line, "{ "); i >= 0 {
+			name, rest = line[:i], line[i:]
+		}
+		if !want[name] {
+			continue
+		}
+		labels := map[string]string{}
+		if strings.HasPrefix(rest, "{") {
+			end := strings.LastIndexByte(rest, '}')
+			if end < 0 {
+				continue
+			}
+			for _, kv := range strings.Split(rest[1:end], ",") {
+				if k, v, ok := strings.Cut(kv, "="); ok {
+					labels[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"`)
+				}
+			}
+			rest = rest[end+1:]
+		}
+		f := strings.Fields(rest)
+		if len(f) == 0 {
+			continue
+		}
+		v, err := strconv.ParseFloat(f[0], 64)
+		if err != nil {
+			continue
+		}
+		out = append(out, sample{Name: name, Labels: labels, Value: v})
+	}
+	return out
 }
