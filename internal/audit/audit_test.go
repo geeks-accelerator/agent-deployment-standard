@@ -78,7 +78,22 @@ func TestRules(t *testing.T) {
 		{"no watch patterns", func(s *railway.ServiceInstance) { s.WatchPatterns = nil }, "RW-B3", Fail},
 		{"catch-all patterns", func(s *railway.ServiceInstance) { s.WatchPatterns = []string{"**"} }, "RW-B3", Fail},
 		{"specific paths skip docs", func(s *railway.ServiceInstance) { s.WatchPatterns = []string{"src/**", "go.mod"} }, "RW-B3", Pass},
-		{"leading slash", func(s *railway.ServiceInstance) { s.WatchPatterns = []string{"**", "!/docs/**"} }, "RW-B2", Warn},
+		{"leading slash works", func(s *railway.ServiceInstance) { s.WatchPatterns = []string{"**", "!/docs/**"} }, "RW-B2", Pass},
+		{"slash-star-star matches nothing", func(s *railway.ServiceInstance) { s.WatchPatterns = []string{"/**", "!/docs/**"} }, "RW-B2", Fail},
+		{"allow-list misses the Dockerfile", func(s *railway.ServiceInstance) {
+			s.Builder, s.DockerfilePath, s.WatchPatterns = "DOCKERFILE", "Dockerfile.worker", []string{"src/**", "package.json"}
+		}, "RW-B3", Fail},
+		{"allow-list covers the Dockerfile", func(s *railway.ServiceInstance) {
+			s.Builder, s.DockerfilePath, s.WatchPatterns = "DOCKERFILE", "Dockerfile.worker", []string{"src/**", "Dockerfile.worker"}
+		}, "RW-B3", Pass},
+		{"root directory joins the Dockerfile path", func(s *railway.ServiceInstance) {
+			s.Builder, s.RootDirectory, s.WatchPatterns = "DOCKERFILE", "/site", []string{"site/**"}
+		}, "RW-B3", Pass},
+		{"uploaded service", func(s *railway.ServiceInstance) { s.SourceRepo = "" }, "RW-G3", Fail},
+		{"hard-coded port", func(s *railway.ServiceInstance) { s.StartCommand = "node node_modules/.bin/next start -p 18000" }, "RW-R6", Fail},
+		{"port from env", func(s *railway.ServiceInstance) { s.StartCommand = "node server.js" }, "RW-R6", Pass},
+		{"variables changed after the deploy", func(s *railway.ServiceInstance) { u := at; s.VariablesUpdatedAt = &u }, "RW-L6", Fail},
+		{"variables changed before the deploy", func(s *railway.ServiceInstance) { u := at.Add(-48 * time.Hour); s.VariablesUpdatedAt = &u }, "RW-L6", Pass},
 		{"feature branch", func(s *railway.ServiceInstance) { s.LatestDeployment.Branch = "feature/x" }, "RW-G1", Fail},
 		{"npm start", func(s *railway.ServiceInstance) { s.StartCommand = "npm run start" }, "RW-R1", Fail},
 		{"shell start", func(s *railway.ServiceInstance) { s.StartCommand = "sh start.sh" }, "RW-R1", Warn},
@@ -88,7 +103,7 @@ func TestRules(t *testing.T) {
 		{"never on web", func(s *railway.ServiceInstance) { s.RestartPolicyType = "NEVER" }, "RW-R3", Fail},
 		{"no draining", func(s *railway.ServiceInstance) { s.DrainingSeconds = nil }, "RW-R4", Fail},
 		{"no health check", func(s *railway.ServiceInstance) { s.HealthcheckPath = "" }, "RW-H1", Fail},
-		{"homepage health check", func(s *railway.ServiceInstance) { s.HealthcheckPath = "/" }, "RW-H1", Fail},
+		{"homepage health check", func(s *railway.ServiceInstance) { s.HealthcheckPath = "/" }, "RW-H1", Warn},
 		{"long timeout", func(s *railway.ServiceInstance) { s.HealthcheckTimeout = ip(300) }, "RW-H3", Fail},
 		{"unset timeout", func(s *railway.ServiceInstance) { s.HealthcheckTimeout = nil }, "RW-H3", Fail},
 		{"railway domain beside custom", func(s *railway.ServiceInstance) { s.ServiceDomains = []string{"a.up.railway.app"} }, "RW-E1", Fail},
@@ -286,5 +301,50 @@ func writeFile(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWorkerDrainingAndApproval(t *testing.T) {
+	w := railway.ServiceInstance{ServiceID: "svc-w", Name: "worker", SourceRepo: "example-org/alpha", Builder: "RAILPACK",
+		WatchPatterns: []string{"src/**"}, RestartPolicyType: "ALWAYS",
+		LatestDeployment: &railway.Deployment{Status: "NEEDS_APPROVAL", CreatedAt: at.Add(-3 * time.Hour), Branch: "main",
+			ApprovalReason: "EXTERNAL_CONTRIBUTOR", CommitAuthor: "outsider"}}
+	r := runOn(fleetOf(w), nil, DefaultValues())
+	if f, _ := find(r, "RW-R4", "worker"); f.Status != Fail || !strings.Contains(f.Reason, "work in progress") {
+		t.Errorf("a worker without draining should fail RW-R4: %+v", f)
+	}
+	if f, _ := find(r, "RW-L2", "worker"); f.Status != Fail || !strings.Contains(f.Reason, "outsider isn't a member") {
+		t.Errorf("RW-L2 should say why it's waiting: %+v", f)
+	}
+}
+
+func TestRepoBuildItems(t *testing.T) {
+	cases := []struct {
+		name string
+		r    repo.Repo
+		id   string
+		want Status
+	}{
+		{"versions disagree", repo.Repo{NodeVersions: []repo.VersionPin{{File: ".nvmrc", Value: "22"}, {File: "package.json engines.node", Value: ">=26"}}}, "RW-B4", Fail},
+		{"major only", repo.Repo{NodeVersions: []repo.VersionPin{{File: "package.json engines.node", Value: "26.x"}}}, "RW-B4", Warn},
+		{"one precise version", repo.Repo{NodeVersions: []repo.VersionPin{{File: ".nvmrc", Value: "26.12.1"}, {File: "Dockerfile FROM", Value: "26.12-bookworm-slim"}}}, "RW-B4", Pass},
+		{"docs without an ignore file", repo.Repo{DocsOrData: []string{"docs/"}}, "RW-B5", Fail},
+		{"docs with an ignore file", repo.Repo{DocsOrData: []string{"docs/"}, BuildIgnore: ".dockerignore"}, "RW-B5", Pass},
+		{"latest base image", repo.Repo{BaseImages: []repo.VersionPin{{File: "Dockerfile", Value: "node:latest"}}}, "RW-I2", Fail},
+		{"major-only base image", repo.Repo{BaseImages: []repo.VersionPin{{File: "Dockerfile", Value: "node:26-slim"}}}, "RW-I2", Warn},
+		{"pinned base image", repo.Repo{BaseImages: []repo.VersionPin{{File: "Dockerfile", Value: "node:26.12.1-bookworm-slim"}}}, "RW-I2", Pass},
+	}
+	for _, c := range cases {
+		c.r.Path, c.r.Remote = "/src/alpha", "example-org/alpha"
+		r := runOn(fleetOf(good()), []repo.Repo{c.r}, DefaultValues())
+		var got Finding
+		for _, f := range r.Findings {
+			if f.ID == c.id {
+				got = f
+			}
+		}
+		if got.Status != c.want {
+			t.Errorf("%s: %s = %q (%s), want %s", c.name, c.id, got.Status, got.Reason, c.want)
+		}
 	}
 }

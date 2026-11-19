@@ -75,6 +75,9 @@ type ServiceInstance struct {
 	ServiceDomains []string       `json:"serviceDomains,omitempty"` // *.up.railway.app
 	TCPProxies     []TCPProxy     `json:"tcpProxies,omitempty"`
 	VariableNames  []string       `json:"variableNames,omitempty"` // names only, never values
+	// VariablesUpdatedAt is when this service's variables last changed.
+	// Railway captures variables per deployment, so a later change waits for a redeploy.
+	VariablesUpdatedAt *time.Time `json:"variablesUpdatedAt,omitempty"`
 
 	ActiveDeployments int         `json:"activeDeployments"`
 	LatestDeployment  *Deployment `json:"latestDeployment,omitempty"`
@@ -105,6 +108,10 @@ type Deployment struct {
 	CommitHash string    `json:"commitHash,omitempty"`
 	Repo       string    `json:"repo,omitempty"`
 	Regions    []string  `json:"regions,omitempty"` // from the deploy manifest's multi-region config
+	// ApprovalReason is why Railway held the deployment for approval, such as
+	// EXTERNAL_CONTRIBUTOR: the commit's author isn't a member of the workspace.
+	ApprovalReason string `json:"approvalReason,omitempty"`
+	CommitAuthor   string `json:"commitAuthor,omitempty"`
 }
 
 // Volume is a volume attached to a service, with its backup schedules.

@@ -215,8 +215,9 @@ type rawEnvironment struct {
 	Variables struct {
 		Edges []struct {
 			Node struct {
-				Name      string  `json:"name"`
-				ServiceID *string `json:"serviceId"`
+				Name      string     `json:"name"`
+				ServiceID *string    `json:"serviceId"`
+				UpdatedAt *time.Time `json:"updatedAt"`
 			} `json:"node"`
 		} `json:"edges"`
 	} `json:"variables"`
@@ -265,9 +266,13 @@ func (c *collector) project(ctx context.Context, p *Project) {
 	}
 
 	names := map[string][]string{}
+	changed := map[string]time.Time{}
 	for _, e := range env.Variables.Edges {
 		if id := deref(e.Node.ServiceID); id != "" {
 			names[id] = append(names[id], e.Node.Name)
+			if u := e.Node.UpdatedAt; u != nil && u.After(changed[id]) {
+				changed[id] = *u
+			}
 		}
 	}
 
@@ -276,6 +281,9 @@ func (c *collector) project(ctx context.Context, p *Project) {
 		s := convertService(e.Node)
 		s.VariableNames = names[s.ServiceID]
 		sort.Strings(s.VariableNames)
+		if u, ok := changed[s.ServiceID]; ok {
+			s.VariablesUpdatedAt = &u
+		}
 		var tp struct {
 			TCPProxies []TCPProxy `json:"tcpProxies"`
 		}
@@ -350,11 +358,14 @@ func convertService(r rawService) ServiceInstance {
 		var meta struct {
 			Branch          string    `json:"branch"`
 			CommitHash      string    `json:"commitHash"`
+			CommitAuthor    string    `json:"commitAuthor"`
+			ApprovalReason  string    `json:"approvalReason"`
 			Repo            string    `json:"repo"`
 			ServiceManifest *manifest `json:"serviceManifest"`
 		}
 		if len(ld.Meta) > 0 && json.Unmarshal(ld.Meta, &meta) == nil {
 			d.Branch, d.CommitHash, d.Repo = meta.Branch, meta.CommitHash, meta.Repo
+			d.CommitAuthor, d.ApprovalReason = meta.CommitAuthor, meta.ApprovalReason
 			if m := meta.ServiceManifest; m != nil {
 				for region := range m.Deploy.MultiRegionConfig {
 					d.Regions = append(d.Regions, region)

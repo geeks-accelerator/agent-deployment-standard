@@ -188,3 +188,35 @@ func TestIaCVariables(t *testing.T) {
 		t.Errorf("a repo with no stub should have none: %+v", s)
 	}
 }
+
+func TestBuildInputs(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		".nvmrc":            "26.12.1\n",
+		"package.json":      `{"name":"x","engines":{"node":">=26"}}`,
+		"Dockerfile.worker": "ARG BASE=node\nFROM node:26.12-bookworm-slim AS build\nFROM build AS test\nFROM ${BASE}:26\nFROM --platform=linux/amd64 nginx:1.27.3\nFROM scratch\n",
+		".dockerignore":     "docs\n",
+		"docs/x.md":         "",
+		"data/y.json":       "",
+	})
+	r, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nv, bi []string
+	for _, v := range r.NodeVersions {
+		nv = append(nv, v.File+"="+v.Value)
+	}
+	for _, v := range r.BaseImages {
+		bi = append(bi, v.Value)
+	}
+	if strings.Join(nv, " ") != ".nvmrc=26.12.1 Dockerfile.worker FROM=26.12-bookworm-slim package.json engines.node=>=26" {
+		t.Errorf("node versions = %v", nv)
+	}
+	if strings.Join(bi, " ") != "node:26.12-bookworm-slim nginx:1.27.3" {
+		t.Errorf("base images = %v; stage names, scratch and ARG images are left out", bi)
+	}
+	if r.BuildIgnore != ".dockerignore" || strings.Join(r.DocsOrData, " ") != "data/ docs/" {
+		t.Errorf("ignore %q, docs/data %v", r.BuildIgnore, r.DocsOrData)
+	}
+}

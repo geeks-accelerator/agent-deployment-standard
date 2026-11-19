@@ -99,6 +99,12 @@ func TestCollect(t *testing.T) {
 	if d := web.LatestDeployment; d == nil || d.Branch != "main" || strings.Join(d.Regions, ",") != "us-west2" {
 		t.Errorf("latest deployment: %+v", d)
 	}
+	if web.VariablesUpdatedAt == nil || web.VariablesUpdatedAt.Day() != 5 {
+		t.Errorf("variables updated at = %v", web.VariablesUpdatedAt)
+	}
+	if n := svcs[1].LatestDeployment; n.ApprovalReason != "EXTERNAL_CONTRIBUTOR" || n.CommitAuthor != "someone" {
+		t.Errorf("approval reason and author not read: %+v", n)
+	}
 	db := svcs[0]
 	if db.SourceImage != "ghcr.io/example/postgres-ssl:18" || len(db.TCPProxies) != 1 || db.LatestDeployment.Branch != "" ||
 		db.SettingsSource != "service settings" {

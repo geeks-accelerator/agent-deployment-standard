@@ -2,6 +2,7 @@ package audit
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -98,6 +99,7 @@ func (c *checker) railway() {
 			if r != nil && !seenRepo[r.Path] {
 				seenRepo[r.Path] = true
 				c.stub(name, r)
+				c.repoBuild(name, r)
 			}
 		}
 		for _, v := range env.Volumes {
@@ -165,9 +167,12 @@ func (c *checker) service(project, rawProject string, s railway.ServiceInstance,
 		} else if s.Builder != "" {
 			add("RW-B1", Pass, "built with "+s.Builder, s.Builder)
 		}
+		dockerfile := strings.TrimPrefix(path.Join(strings.TrimPrefix(s.RootDirectory, "/"), orDefault(s.DockerfilePath, "Dockerfile")), "/")
 		switch {
 		case len(s.WatchPatterns) == 0:
 			add("RW-B3", Fail, "no watch patterns: every push builds and deploys, docs included", "none")
+		case strings.EqualFold(s.Builder, "DOCKERFILE") && !catchAll(s.WatchPatterns) && !covered(s.WatchPatterns, dockerfile):
+			add("RW-B3", Fail, "watch patterns don't cover "+dockerfile+", so a change to it alone would never deploy", strings.Join(s.WatchPatterns, " "))
 		case skipsDocs(s.WatchPatterns):
 			add("RW-B3", Pass, "watch patterns skip docs", strings.Join(s.WatchPatterns, " "))
 		default:
@@ -182,16 +187,24 @@ func (c *checker) service(project, rawProject string, s railway.ServiceInstance,
 		}
 	}
 	if len(s.WatchPatterns) > 0 {
-		var lead []string
+		var bad []string
 		for _, w := range s.WatchPatterns {
-			if strings.HasPrefix(strings.TrimPrefix(w, "!"), "/") {
-				lead = append(lead, w)
+			if w == "/**" || w == "/**/*" {
+				bad = append(bad, w)
 			}
 		}
-		if len(lead) > 0 {
-			add("RW-B2", Warn, "patterns with a leading slash may match nothing: "+strings.Join(lead, " "), strings.Join(lead, " "))
+		if len(bad) > 0 {
+			add("RW-B2", Fail, "the pattern "+strings.Join(bad, " ")+" matched nothing on Railway, so pushes are skipped silently", strings.Join(bad, " "))
 		} else {
-			add("RW-B2", Pass, "patterns are relative to the repo root", "")
+			add("RW-B2", Pass, "no /** pattern", "")
+		}
+	}
+
+	if !imageBacked {
+		if repoBacked {
+			add("RW-G3", Pass, "deploys from "+s.SourceRepo, s.SourceRepo)
+		} else {
+			add("RW-G3", Fail, "deployed by upload (railway up), so production and the repo can drift", "upload")
 		}
 	}
 
@@ -226,9 +239,18 @@ func (c *checker) service(project, rawProject string, s railway.ServiceInstance,
 		add("RW-R3", NotChecked, "no restart policy reported", "")
 	}
 	if web {
+		if m := hardPort.FindString(s.StartCommand); m != "" {
+			add("RW-R6", Fail, "the start command fixes the port ("+strings.TrimSpace(m)+") instead of listening on $PORT", strings.TrimSpace(m))
+		} else {
+			add("RW-R6", Pass, "no hard-coded port in the start command", "")
+		}
+	}
+	if web || kind == classify.Worker || kind == classify.Cron {
 		switch d := s.DrainingSeconds; {
-		case d == nil:
+		case d == nil && web:
 			add("RW-R4", Fail, "no draining time set, so requests in flight during a deploy can fail", "unset")
+		case d == nil:
+			add("RW-R4", Fail, "no draining time set, so work in progress is cut off by every deploy", "unset")
 		case *d < c.v.DrainingMin:
 			add("RW-R4", Fail, fmt.Sprintf("drains for %d s, less than %d s", *d, c.v.DrainingMin), fmt.Sprint(*d))
 		default:
@@ -243,7 +265,7 @@ func (c *checker) service(project, rawProject string, s railway.ServiceInstance,
 		case hp == "":
 			add("RW-H1", Fail, "no health check: traffic can reach a deployment that hasn't started", "none")
 		case hp == "/":
-			add("RW-H1", Fail, "the health check is the homepage, which checks the page, not the service", "/")
+			add("RW-H1", Warn, "the health check is the homepage: right for a static file server, otherwise use a health endpoint", "/")
 		case len(c.v.HealthPaths) > 0 && !contains(c.v.HealthPaths, hp):
 			add("RW-H1", Warn, "health check "+hp+" isn't one the fleet expects ("+strings.Join(c.v.HealthPaths, ", ")+")", hp)
 		default:
@@ -308,7 +330,14 @@ func (c *checker) service(project, rawProject string, s railway.ServiceInstance,
 			add("RW-L1", Pass, "latest deployment "+strings.ToLower(d.Status), "")
 		}
 		if d.Status == "NEEDS_APPROVAL" && age > time.Duration(c.v.ApprovalGraceMinutes)*time.Minute {
-			add("RW-L2", Fail, "a deployment has waited for approval since "+since+"; later pushes are skipped", "waiting since "+since)
+			why := ""
+			switch {
+			case d.ApprovalReason == "EXTERNAL_CONTRIBUTOR" && d.CommitAuthor != "":
+				why = " (" + d.ApprovalReason + ": commit author " + d.CommitAuthor + " isn't a member of the Railway workspace)"
+			case d.ApprovalReason != "":
+				why = " (" + d.ApprovalReason + ")"
+			}
+			add("RW-L2", Fail, "a deployment has waited for approval since "+since+why+"; later pushes are held behind it", "waiting since "+since)
 		} else {
 			add("RW-L2", Pass, "nothing waiting for approval", "")
 		}
@@ -326,6 +355,11 @@ func (c *checker) service(project, rawProject string, s railway.ServiceInstance,
 			add("RW-L5", Fail, fmt.Sprintf("last deployed %s, %d days ago", d.CreatedAt.Format("2006-01-02"), int(age.Hours()/24)), "last deployed "+d.CreatedAt.Format("2006-01-02"))
 		} else {
 			add("RW-L5", Pass, "deployed "+d.CreatedAt.Format("2006-01-02"), "")
+		}
+		if u := s.VariablesUpdatedAt; u != nil && u.After(d.CreatedAt) {
+			add("RW-L6", Fail, "variables changed "+u.UTC().Format("2006-01-02 15:04Z")+", after the latest deployment; they apply only after a redeploy", "changed "+u.UTC().Format("2006-01-02 15:04Z"))
+		} else {
+			add("RW-L6", Pass, "no variable change since the latest deployment", "")
 		}
 	}
 	if web {
@@ -420,7 +454,132 @@ func (c *checker) stub(project string, r *repo.Repo) {
 	}
 }
 
+// repoBuild checks the build inputs a repo declares: runtime versions,
+// Dockerfile base images and the build context.
+func (c *checker) repoBuild(project string, r *repo.Repo) {
+	subject := "repo " + r.Remote
+	if r.Remote == "" {
+		subject = "repo " + r.Path
+	}
+	add := func(id string, st Status, reason, value string) { c.add(id, project, "", subject, st, reason, value) }
+
+	if len(r.NodeVersions) > 0 {
+		majors := map[string][]string{}
+		precise := false
+		for _, v := range r.NodeVersions {
+			m := nodeVersion.FindStringSubmatch(v.Value)
+			if m == nil {
+				continue
+			}
+			majors[m[1]] = append(majors[m[1]], v.File+" "+v.Value)
+			if m[2] != "" {
+				precise = true
+			}
+		}
+		var all []string
+		for _, v := range r.NodeVersions {
+			all = append(all, v.File+" "+v.Value)
+		}
+		switch {
+		case len(majors) > 1:
+			add("RW-B4", Fail, "Node versions disagree: "+strings.Join(all, "; "), strings.Join(all, "; "))
+		case len(majors) == 1 && !precise:
+			add("RW-B4", Warn, "Node is pinned only to a major version ("+strings.Join(all, "; ")+"), so builds can lag a security release", strings.Join(all, "; "))
+		case len(majors) == 1:
+			add("RW-B4", Pass, "one Node version: "+strings.Join(all, "; "), strings.Join(all, "; "))
+		}
+	}
+
+	if len(r.DocsOrData) > 0 {
+		if r.BuildIgnore != "" {
+			add("RW-B5", Pass, r.BuildIgnore+" trims the build context", r.BuildIgnore)
+		} else {
+			add("RW-B5", Fail, "no .dockerignore or .railwayignore, so "+strings.Join(r.DocsOrData, " and ")+" are uploaded with every build", "none")
+		}
+	}
+
+	if len(r.BaseImages) > 0 {
+		worst, var1 := Pass, []string{}
+		for _, img := range r.BaseImages {
+			st, _ := imagePin(img.Value)
+			if st == Fail || (st == Warn && worst == Pass) {
+				worst = st
+			}
+			if st != Pass {
+				var1 = append(var1, img.File+": "+img.Value)
+			}
+		}
+		switch worst {
+		case Pass:
+			add("RW-I2", Pass, "Dockerfile base images are pinned", "")
+		case Warn:
+			add("RW-I2", Warn, "base images pinned only to a major version or a name: "+strings.Join(var1, ", "), strings.Join(var1, ", "))
+		default:
+			add("RW-I2", Fail, "unpinned base images: "+strings.Join(var1, ", "), strings.Join(var1, ", "))
+		}
+	}
+}
+
+var nodeVersion = regexp.MustCompile(`(?:^|[^\d])v?(\d{1,2})(\.\d+)?`)
+
+// catchAll reports whether watch patterns include everything by default.
+func catchAll(patterns []string) bool {
+	for _, p := range patterns {
+		q := strings.TrimPrefix(p, "/")
+		if q == "**" || q == "*" || q == "**/*" {
+			return true
+		}
+	}
+	return false
+}
+
+// covered reports whether a positive watch pattern matches file.
+func covered(patterns []string, file string) bool {
+	for _, p := range patterns {
+		if strings.HasPrefix(p, "!") {
+			continue
+		}
+		if globRe(p).MatchString(file) {
+			return true
+		}
+	}
+	return false
+}
+
+// globRe turns a gitignore-style pattern into a regexp over repo-relative paths.
+func globRe(p string) *regexp.Regexp {
+	p = strings.TrimPrefix(p, "/")
+	var b strings.Builder
+	b.WriteString("^")
+	for i := 0; i < len(p); i++ {
+		switch {
+		case strings.HasPrefix(p[i:], "**/"):
+			b.WriteString("(?:.*/)?")
+			i += 2
+		case strings.HasPrefix(p[i:], "**"):
+			b.WriteString(".*")
+			i++
+		case p[i] == '*':
+			b.WriteString("[^/]*")
+		case p[i] == '?':
+			b.WriteString("[^/]")
+		default:
+			b.WriteString(regexp.QuoteMeta(string(p[i])))
+		}
+	}
+	b.WriteString("$")
+	return regexp.MustCompile(b.String())
+}
+
+func orDefault(s, d string) string {
+	if s == "" {
+		return d
+	}
+	return s
+}
+
 var (
+	hardPort            = regexp.MustCompile(`(?:^|\s)(?:-p|--port)(?:\s+|=)\d+`)
 	packageManagerStart = regexp.MustCompile(`^(npm|yarn|pnpm|bun)\s+(run\b|start\b|run-script\b)`)
 	shellStart          = regexp.MustCompile(`^(sh|bash|/bin/sh|/bin/bash|npx)\b`)
 	clientPrefix        = regexp.MustCompile(`^(NEXT_PUBLIC_|VITE_|PUBLIC_|EXPO_PUBLIC_|REACT_APP_|NUXT_PUBLIC_|GATSBY_)`)

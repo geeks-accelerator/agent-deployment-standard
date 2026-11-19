@@ -32,12 +32,21 @@ Everything below is for that agent.
 ## Lessons from the fleet the standard came from
 
 - **Railway stops reading `railway.json` and `railway.toml` on 2026-12-01.**
-  - Migrate with `railway config migrate --show`, then `--apply`, then `railway config migrate cutover` (reversible with `undo`).
-  - Delete the old file in the same commit. A leftover root file has been reported to keep overriding settings.
+  - Migrate with `railway config migrate --show`, then `--apply`.
+  - Check the generated file against what the latest deployment actually ran (`deployment-audit --snapshot`). The tool has generated the wrong builder and health check.
+  - Then plan, `cutover` (reversible with `undo`), and plan again showing "up to date".
+  - Delete the old file only after cutover clears the service's config-file path. Deleting it first broke deploys.
+- **`railway config init` imports the service settings,** which can be stale. Compare them with the deployment's manifest before applying anything.
+- **Stop on any plan that would destroy or replace** a service, volume, domain, database or network. Never use `--confirm-destructive`.
 - **Service settings aren't always what ran.** A config file or a detected Dockerfile can decide the builder, start command or health check without the service settings showing it. Trust the deployment's manifest; the scorecard reads it.
 - **`npm run start` swallows SIGTERM,** so in-flight requests die on every deploy. Start the server directly.
 - **`ON_FAILURE` with 3 retries left a worker permanently dead** after three transient errors. Use `ALWAYS`, or at least 10 retries.
-- **Watch patterns are relative to the repo root** even when the service has a root directory, and a leading slash can match nothing.
+- **The watch pattern `/**` matched nothing** and skipped every deploy, twice. Patterns are relative to the repo root even when the service has a root directory.
+- **An allow-list of watch patterns must include the Dockerfile and `.dockerignore`.** A change to them alone must still deploy.
+- **After changing watch patterns, push something that must deploy and check that it does.** Not only that a docs push is skipped.
 - **A health check pointed at `/`** checks the homepage, not the service.
-- **A deploy waiting for approval silently skips every later push** until someone approves or removes it.
+- **A deploy waiting for approval holds every later push** until someone approves or removes it. Railway holds pushes from commit authors who aren't workspace members (`EXTERNAL_CONTRIBUTOR`).
+- **Variables are captured per deployment.** After changing one, redeploy.
+- **Migrations go in the pre-deploy command, never at startup.** Expand before the code that needs it, and contract after the code stops using it.
+- **Test SIGTERM in the production image** with `docker stop`. Macs and Debian handle shell signals differently.
 - **CI cost comes from pushes.** A workflow on `push` with no `paths-ignore` and no `cancel-in-progress` runs in full for every docs commit and every rapid-fire push. See [recipes.md](recipes.md).

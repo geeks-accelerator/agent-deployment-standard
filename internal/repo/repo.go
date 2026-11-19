@@ -24,6 +24,18 @@ type Repo struct {
 	SecurityPolicy bool         `json:"securityPolicy"`
 	License        bool         `json:"license"`
 	Stub           *Stub        `json:"stub,omitempty"` // the pointer to the standard, when the repo has one
+
+	// Build inputs.
+	NodeVersions []VersionPin `json:"nodeVersions,omitempty"` // engines.node, .nvmrc, .node-version, Dockerfile FROM node
+	BaseImages   []VersionPin `json:"baseImages,omitempty"`   // every Dockerfile FROM, with its file
+	BuildIgnore  string       `json:"buildIgnore,omitempty"`  // .dockerignore or .railwayignore at the root
+	DocsOrData   []string     `json:"docsOrData,omitempty"`   // top-level docs/ or data/ folders the build context would carry
+}
+
+// VersionPin is a version or image named in a file.
+type VersionPin struct {
+	File  string `json:"file"`
+	Value string `json:"value"`
 }
 
 // Stub is a repo's pointer to the Agent Deployment Standard (STANDARD.md,
@@ -81,6 +93,9 @@ func Scan(path string) (Repo, error) {
 			if p != abs && (skip[d.Name()] || depth >= maxDepth || isRepo(p)) {
 				return filepath.SkipDir // a nested repo is scanned on its own
 			}
+			if p != abs && depth == 0 && (d.Name() == "docs" || d.Name() == "data") {
+				r.DocsOrData = append(r.DocsOrData, rel+"/")
+			}
 			return nil
 		}
 		name, dir := d.Name(), filepath.Base(filepath.Dir(p))
@@ -99,6 +114,23 @@ func Scan(path string) (Repo, error) {
 			r.SecurityPolicy = true
 		case depth == 0 && (strings.HasPrefix(name, "LICENSE") || strings.HasPrefix(name, "LICENCE")):
 			r.License = true
+		case depth == 0 && (name == ".nvmrc" || name == ".node-version"):
+			if v := firstLine(p); v != "" {
+				r.NodeVersions = append(r.NodeVersions, VersionPin{File: rel, Value: v})
+			}
+		case depth == 0 && name == "package.json":
+			if v := enginesNode(p); v != "" {
+				r.NodeVersions = append(r.NodeVersions, VersionPin{File: rel + " engines.node", Value: v})
+			}
+		case depth == 0 && (name == ".dockerignore" || name == ".railwayignore") && r.BuildIgnore == "":
+			r.BuildIgnore = rel
+		case strings.HasPrefix(name, "Dockerfile") && !strings.HasSuffix(name, ".md"):
+			for _, img := range dockerFroms(p) {
+				r.BaseImages = append(r.BaseImages, VersionPin{File: rel, Value: img})
+				if n, tag, ok := strings.Cut(img, ":"); ok && (n == "node" || strings.HasSuffix(n, "/node")) {
+					r.NodeVersions = append(r.NodeVersions, VersionPin{File: rel + " FROM", Value: tag})
+				}
+			}
 		}
 		return nil
 	})
@@ -172,6 +204,52 @@ func iacVariables(path string) string {
 		return "managed"
 	}
 	return "unmanaged"
+}
+
+func firstLine(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) > 4096 {
+		return ""
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
+	return strings.TrimSpace(line)
+}
+
+var enginesRe = regexp.MustCompile(`"engines"\s*:\s*\{[^}]*"node"\s*:\s*"([^"]+)"`)
+
+func enginesNode(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) > 1<<20 {
+		return ""
+	}
+	if m := enginesRe.FindSubmatch(b); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
+
+var fromRe = regexp.MustCompile(`(?im)^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?`)
+
+// dockerFroms lists the external images a Dockerfile builds from, leaving
+// out its own stage names, scratch, and images named by a build argument.
+func dockerFroms(path string) []string {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) > 1<<20 {
+		return nil
+	}
+	stages := map[string]bool{}
+	var out []string
+	for _, m := range fromRe.FindAllStringSubmatch(string(b), -1) {
+		img := m[1]
+		external := !stages[strings.ToLower(img)] && !strings.EqualFold(img, "scratch") && !strings.Contains(img, "$")
+		if m[2] != "" {
+			stages[strings.ToLower(m[2])] = true
+		}
+		if external {
+			out = append(out, img)
+		}
+	}
+	return out
 }
 
 // Discover finds clones under root, at most depth directories down.

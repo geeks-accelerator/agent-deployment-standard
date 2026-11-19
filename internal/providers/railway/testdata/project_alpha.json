@@ -20,7 +20,7 @@
               "name": "production",
               "variables": {
                 "edges": [
-                  { "node": { "name": "DATABASE_URL", "serviceId": "svc-web" } },
+                  { "node": { "name": "DATABASE_URL", "serviceId": "svc-web", "updatedAt": "2026-11-05T09:00:00Z" } },
                   { "node": { "name": "API_BASE", "serviceId": "svc-web" } },
                   { "node": { "name": "SHARED_FLAG", "serviceId": null } }
                 ]
@@ -123,7 +123,7 @@
                       "resolvedFileConfig": { "configFile": null },
                       "domains": { "serviceDomains": [], "customDomains": [] },
                       "activeDeployments": [],
-                      "latestDeployment": { "id": "d-3", "status": "FAILED", "createdAt": "2026-11-02T03:00:00Z", "meta": { "branch": "main", "repo": "example-org/alpha" } }
+                      "latestDeployment": { "id": "d-3", "status": "FAILED", "createdAt": "2026-11-02T03:00:00Z", "meta": { "branch": "main", "repo": "example-org/alpha", "commitAuthor": "someone", "approvalReason": "EXTERNAL_CONTRIBUTOR" } }
                     }
                   }
                 ]
