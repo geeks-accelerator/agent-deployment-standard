@@ -2,3 +2,8 @@
 /dist/
 *.test
 *.out
+
+# Local secrets and personal notes: never committed.
+.env
+.env.*
+!.env.example
