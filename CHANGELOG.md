@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0 (2026-11-19)
+
+Cloudflare is scored. **Can newly fail:**
+- CF-S1, CF-S2 and CF-K1;
+- X-1, X-2 and X-3 (Required);
+- CF-S3, CF-D1, CF-E1 and X-11 (Recommended).
+
+Without a token, the items that need the API are "not checked", and the outside-in probe still scores CF-S2, CF-S3 and X-1.
+
+- **Cloudflare provider:**
+  - reads zones, settings, DNSSEC, DNS records and cache rules with a read-only token, GET only (a guard test checks this);
+  - takes the token from `CLOUDFLARE_API_TOKEN` or a chmod-600 file, and refuses a file others can read;
+  - probes each Railway custom domain from outside: DNS against Cloudflare's IP ranges, HTTP-to-HTTPS, HSTS, TLS 1.1.
+- **CF-S1 passes SSL mode Full, warns on strict, and fails Flexible or Off,** following Railway's documentation: strict won't work as intended behind Railway.
+- **The Railway collector** reads each custom domain's required DNS target, so X-1 and X-2 can tell a live record from a dangling one.
+- **X-10 is folded into X-1.**
+- **X-11** fails only when a certificate failed to issue, or when a domain not behind Cloudflare lacks a valid one. Behind the proxy, "issuing" is expected.
+- **The text report** collapses repeated "not checked" lines into one per item and reason, with a count.
+
 ## 0.3.0 (2026-11-19)
 
 GitHub is scored. **Can newly fail:**

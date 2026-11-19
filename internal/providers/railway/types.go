@@ -100,6 +100,9 @@ type CustomDomain struct {
 	Verified          bool   `json:"verified"`
 	CertificateStatus string `json:"certificateStatus,omitempty"`
 	CDNProvider       string `json:"cdnProvider,omitempty"`
+	// Target is the DNS value Railway asks the domain to point at (a CNAME
+	// target such as abc123.up.railway.app).
+	Target string `json:"target,omitempty"`
 }
 
 // TCPProxy is a public TCP proxy into a service.

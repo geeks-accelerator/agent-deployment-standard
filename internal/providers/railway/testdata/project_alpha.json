@@ -56,7 +56,7 @@
                       "domains": {
                         "serviceDomains": [{ "domain": "alpha-production.up.railway.app" }],
                         "customDomains": [
-                          { "domain": "alpha.example", "status": { "verified": true, "certificateStatus": "CERTIFICATE_STATUS_TYPE_VALID", "cdnProvider": "DETECTED_CDN_PROVIDER_CLOUDFLARE" } }
+                          { "domain": "alpha.example", "status": { "verified": true, "certificateStatus": "CERTIFICATE_STATUS_TYPE_VALID", "cdnProvider": "DETECTED_CDN_PROVIDER_CLOUDFLARE", "dnsRecords": [{ "fqdn": "alpha.example", "recordType": "DNS_RECORD_TYPE_CNAME", "requiredValue": "abc123.up.railway.app" }] } }
                         ]
                       },
                       "activeDeployments": [{ "id": "d-1" }],

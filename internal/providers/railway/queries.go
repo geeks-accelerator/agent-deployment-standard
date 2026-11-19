@@ -18,7 +18,7 @@ const qProject = `query($id: String!) { project(id: $id) { id name
       watchPatterns startCommand railwayConfigFile rootDirectory sleepApplication cronSchedule clearanceEffective
       source { image repo }
       resolvedFileConfig { configFile }
-      domains { serviceDomains { domain } customDomains { domain status { verified certificateStatus cdnProvider } } }
+      domains { serviceDomains { domain } customDomains { domain status { verified certificateStatus cdnProvider dnsRecords { fqdn recordType requiredValue } } } }
       activeDeployments { id }
       latestDeployment { id status createdAt meta }
     } } }

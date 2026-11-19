@@ -156,12 +156,14 @@ func TestNoEmDashes(t *testing.T) {
 	}
 }
 
-// Read-only REST: the GitHub provider only sends GET requests.
+// Read-only REST: the GitHub and Cloudflare providers only send GET requests.
 func TestGitHubOnlyGets(t *testing.T) {
 	write := regexp.MustCompile(`http\.Method(Post|Put|Patch|Delete)|"--method",\s*"(POST|PUT|PATCH|DELETE)"|-X\s*(POST|PUT|PATCH|DELETE)`)
 	files, _ := filepath.Glob(filepath.Join(root, "internal/providers/github/*.go"))
-	if len(files) == 0 {
-		t.Fatal("no GitHub provider source found")
+	cf, _ := filepath.Glob(filepath.Join(root, "internal/providers/cloudflare/*.go"))
+	files = append(files, cf...)
+	if len(files) < 2 {
+		t.Fatal("no GitHub or Cloudflare provider source found")
 	}
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
@@ -169,7 +171,7 @@ func TestGitHubOnlyGets(t *testing.T) {
 		}
 		b, _ := os.ReadFile(f)
 		if write.Match(b) {
-			t.Errorf("%s sends a write request; the GitHub provider only reads", f)
+			t.Errorf("%s sends a write request; providers only read", f)
 		}
 		if strings.Contains(string(b), "secret-scanning/alerts") && !strings.Contains(string(b), "hide_secret=true") {
 			t.Errorf("%s reads secret-scanning alerts without hide_secret=true", f)

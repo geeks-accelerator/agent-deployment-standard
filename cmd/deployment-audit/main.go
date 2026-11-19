@@ -19,6 +19,7 @@ import (
 
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/audit"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/history"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/cloudflare"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/github"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/railway"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/repo"
@@ -37,7 +38,12 @@ Usage:
   deployment-audit --version | --help
 
 Read options:
-  --providers LIST      providers to read (default "railway,github")
+  --providers LIST      providers to read (default "railway,github,cloudflare")
+  --cloudflare-token-file FILE
+                        a read-only Cloudflare API token (default
+                        ~/.config/deployment-audit/cloudflare-token, chmod 600;
+                        or CLOUDFLARE_API_TOKEN). Without one, domains are only
+                        probed from outside.
   --workspace NAME      one Railway workspace (name or ID); default: all
   --project NAME        one Railway project (name or ID); default: all
   --env NAME            environment to read (default "production")
@@ -61,15 +67,17 @@ Audit options:
 Exit codes: 0 no required failures, 1 a required item failed, 2 couldn't run.
 
 Access: Railway through the railway CLI's login, or RAILWAY_API_TOKEN; GitHub
-through the gh CLI's login, or GITHUB_TOKEN. Everything is read-only: GraphQL
-queries and REST GETs only. Variable values and secrets are never read.
+through the gh CLI's login, or GITHUB_TOKEN; Cloudflare through a read-only
+token. Everything is read-only: GraphQL queries and REST GETs only, plus a few
+HTTPS requests to each custom domain. Variable values and secrets are never read.
 `
 
-// newTransport, newGitHub and now are replaced in tests.
+// newTransport, newGitHub, collectCloudflare and now are replaced in tests.
 var (
-	newTransport = railway.FromEnv
-	newGitHub    = github.FromEnv
-	now          = time.Now
+	newTransport      = railway.FromEnv
+	newGitHub         = github.FromEnv
+	collectCloudflare = cloudflare.Collect
+	now               = time.Now
 )
 
 func main() {
@@ -106,6 +114,7 @@ func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 // readFlags are the options shared by --snapshot and the audit.
 type readFlags struct {
 	providers string
+	cfToken   string
 	opts      railway.Options
 	repos     multi
 	under     string
@@ -113,7 +122,8 @@ type readFlags struct {
 }
 
 func (r *readFlags) register(fs *flag.FlagSet) {
-	fs.StringVar(&r.providers, "providers", "railway,github", "")
+	fs.StringVar(&r.providers, "providers", "railway,github,cloudflare", "")
+	fs.StringVar(&r.cfToken, "cloudflare-token-file", "", "")
 	fs.StringVar(&r.opts.Workspace, "workspace", "", "")
 	fs.StringVar(&r.opts.Project, "project", "", "")
 	fs.StringVar(&r.opts.Environment, "env", "production", "")
@@ -171,8 +181,8 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 		return &s, 0
 	}
 	for _, p := range strings.Split(r.providers, ",") {
-		if p = strings.TrimSpace(p); p != "railway" && p != "github" && p != "" {
-			return nil, fail(stderr, "--providers: unknown provider %q (railway, github)", p)
+		if p = strings.TrimSpace(p); p != "railway" && p != "github" && p != "cloudflare" && p != "" {
+			return nil, fail(stderr, "--providers: unknown provider %q (railway, github, cloudflare)", p)
 		}
 	}
 	if !strings.Contains(","+r.providers+",", ",railway,") {
@@ -227,6 +237,29 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 			snap.GitHub = gh
 			snap.Problems = append(snap.Problems, ghProblems...)
 		}
+	}
+	if strings.Contains(","+r.providers+",", ",cloudflare,") {
+		var domains []string
+		for _, p := range fleet.Projects {
+			if p.Environment == nil {
+				continue
+			}
+			for _, s := range p.Environment.Services {
+				for _, d := range s.CustomDomains {
+					domains = append(domains, d.Domain)
+				}
+			}
+		}
+		var client *cloudflare.Client
+		tok, err := cloudflare.Token(r.cfToken)
+		if err != nil {
+			snap.Problems = append(snap.Problems, railway.Problem{Provider: "cloudflare", Scope: "cloudflare", Message: "token not used: " + err.Error()})
+		} else if tok != "" {
+			client = &cloudflare.Client{Token: tok}
+		}
+		cf, cfProblems := collectCloudflare(ctx, client, domains, cloudflare.Options{Probe: true})
+		snap.Cloudflare = cf
+		snap.Problems = append(snap.Problems, cfProblems...)
 	}
 	return snap, 0
 }

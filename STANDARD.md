@@ -2,7 +2,7 @@
 
 **What it is:** a common standard for how coding agents set up and run deployments on Railway, GitHub, Cloudflare and Supabase. It's built from one fleet's measured configuration and failures, checked against the providers' own documentation (§13), and scored by `deployment-audit`.
 **Scorecard:** `deployment-audit` (see the [README](README.md))
-**Version:** 0.3 (draft). Railway and GitHub are scored; Cloudflare and Supabase are drafts.
+**Version:** 0.4 (draft). Railway, GitHub and Cloudflare are scored; Supabase is a draft.
 **Last verified:** 2026-11-19
 
 > **Start here**
@@ -48,6 +48,8 @@ Measured on 2026-11-18 across one fleet of 28 Railway projects, 45 production se
   - Dependabot alerts were off on 15 (GH-D1);
   - security updates were off on 18 (GH-D2);
   - 18 had no `dependabot.yml`, or one that missed an ecosystem or Actions (GH-D3).
+- **Cloudflare fronted 61 of 62 custom domains,** but 61 still accepted TLS 1.1, and only 23 sent HSTS (CF-S2, CF-S3).
+- **Railway reported 38 of 62 origin certificates as "issuing".** Behind Cloudflare's proxy on SSL mode Full, that's expected rather than a fault (CF-S1, X-11).
 - **Most orgs were on GitHub's free plan,** where private repos get no branch protection and no secret scanning. Those items report "not available on this plan" rather than failing (GH-B1, GH-S1).
 - **Health checks and timeouts were inconsistent.** Some services had no health check, and others pointed it at the homepage. Timeouts were set anywhere from 30 s to 300 s, while every measured service was healthy within 2.3 s (RW-H1, RW-H3).
 - **Retries that run out.** Services restarted `ON_FAILURE` with 3 retries. In one, three transient errors left a worker permanently dead (RW-R3).
@@ -83,6 +85,7 @@ The scorecard sorts every service into a kind:
 - RW-C1, RW-C3, RW-B4, RW-B5, RW-I2 and RW-F3 need the project's repo, passed with `--repo` or found with `--repos-under`.
 - RW-M1 applies to services with a database.
 - GitHub items (§5) apply to every repo a Railway service deploys from. X-7 to X-12 apply to each service built from a repo.
+- Cloudflare items (§6) apply to zones that serve Railway custom domains. X-1 and X-11 apply to each custom domain, and X-3 to each web service behind Cloudflare.
 - RW-N1 applies to the services a fleet marks critical.
 
 ## 4. Railway
@@ -326,17 +329,27 @@ Measured in one fleet: 3,112 runs in 30 days, most of them from pushes, and two 
 
 **GH-P2 Visibility matches intent.** Required, when a fleet lists its public repos in its values. *Why: a repo made public by accident publishes its history.*
 
-## 6. Cloudflare (draft, scored in v3)
+## 6. Cloudflare
 
-Planned:
-- SSL mode Full (strict) (CF-S1);
-- Always Use HTTPS and minimum TLS 1.2 (CF-S2);
-- HSTS (CF-S3);
-- DNSSEC (CF-D1);
-- no caching of API, health or authenticated paths (CF-K1);
-- robots.txt purged after changes (CF-K2);
-- Development Mode off (CF-E1);
-- scoped API tokens (CF-T1).
+These items apply to the zones that serve Railway custom domains. With a read-only API token, the scorecard reads each zone's settings, DNS records and cache rules. Without one, it probes each domain from outside: where it resolves, whether HTTP redirects to HTTPS, whether HSTS is sent, and whether TLS 1.1 is still accepted. Items that need the API then report "not checked".
+
+**CF-S1 SSL mode is Full.** Required, zones serving Railway domains. *Why: Flexible sends traffic to the origin unencrypted and loops on Railway's own HTTPS redirect.*
+- **Railway's documentation says to use Full, not Full (strict),** for proxied custom domains: strict "won't work as intended" and can stop Railway issuing certificates. So the scorecard passes Full, warns on strict, and fails Flexible or Off.
+- Behind the proxy, Railway may show a domain's certificate as "issuing" indefinitely. That's expected (X-11).
+
+**CF-S2 HTTPS always, TLS 1.2 minimum.** Required, zones serving Railway domains. *Why: TLS 1.0 and 1.1 are deprecated, and Cloudflare still accepts them by default.* Turn on Always Use HTTPS, and set the minimum TLS version to 1.2.
+
+**CF-S3 HSTS is on.** Recommended. *Why: without it, a visitor's first request can be downgraded to HTTP.* Turn it on once every hostname in the zone serves HTTPS.
+
+**CF-D1 DNSSEC is on.** Recommended. *Why: it stops forged DNS answers from sending visitors elsewhere.* Add the DS record at the registrar.
+
+**CF-K1 Cache rules never cache API paths, or every path.** Required. *Why: a cached API response or logged-in page is served to the next visitor.* Limit cache rules to static paths or file extensions.
+
+**CF-K2 robots.txt changes are purged.** Recommended. Checked by review. Cloudflare caches robots.txt, so purge it after a change. Leave Cloudflare's managed robots.txt off.
+
+**CF-E1 Development Mode is off.** Recommended. *Why: it bypasses the cache, and it's easy to forget it's on.*
+
+**CF-T1 Automation uses scoped API tokens.** Required. Checked by review. Never use the Global API Key. Give each token only the zones and permissions it needs. The scorecard's own token is read-only.
 
 ## 7. Supabase (draft, scored in v4)
 
@@ -362,6 +375,17 @@ Planned:
 
 **X-9 Railway deploys the repo's default branch.** Recommended, services built from a repo. *Why: the default branch is where reviewed changes land; a production service following another branch ships around review.*
 
+**X-1 Railway custom domains are proxied to their target.** Required, Railway custom domains. *Why: a DNS-only domain bypasses Cloudflare's protections, and a record pointing at an old target serves a different service, or nothing.* With a token, the scorecard checks that the record is proxied and points at the target Railway shows for the domain. Without one, it checks from outside that the domain resolves to Cloudflare. A domain kept DNS-only on purpose is declined in writing.
+
+**X-2 No DNS record points at a Railway target that's gone.** Required, zones serving Railway domains. *Why: a dangling record invites a subdomain takeover.* The check flags any CNAME to `*.railway.app` that no production service's custom domain uses. A record serving a non-production environment is declined in writing.
+
+**X-3 Cloudflare doesn't cache the health check.** Required, web services behind Cloudflare. *Why: a cached health check keeps answering "ok" after the service is down.*
+
+**X-11 Each custom domain has a working certificate.** Recommended, Railway custom domains.
+- It fails when Railway failed to issue a domain's certificate.
+- It fails when a domain *not* behind Cloudflare has no valid certificate, because visitors are served Railway's.
+- Behind the proxy, Cloudflare terminates TLS for visitors, so a certificate still "issuing" passes.
+
 **X-12 The live commit includes every watched change.** Required, services built from a repo. *Why: in three projects a change silently never reached production:*
 - cancelled CI with Railway waiting for it;
 - a lost GitHub link;
@@ -374,12 +398,6 @@ RW-L1 doesn't catch any of them, because nothing failed.
 
 Planned:
 
-- **v3 (Cloudflare):**
-  - every Railway custom domain is proxied in Cloudflare on a Full (strict) zone (X-1);
-  - no Cloudflare record points at a Railway target that's gone (X-2);
-  - Cloudflare doesn't cache the health check path (X-3);
-  - custom domains are proxied consistently (X-10);
-  - origin certificates are valid (X-11).
 - **v4 (Supabase):** Railway and Supabase run in the same region (X-4); services reach Postgres through the pooler (X-5).
 
 ## 9. Considered and left out
@@ -413,6 +431,8 @@ Planned:
 - **With no watch patterns, a service with a root directory deploys only when that directory changes.** Measured: a README-only commit wasn't deployed to a service rooted at `/site`.
 - **Private repos on GitHub Free** can't have branch protection, rulesets or secret scanning. Org settings (2FA, new-repo defaults) need an org owner's login to read.
 - **GitHub Actions minutes running out** fails CI, and with `checkSuites` that stops every deploy.
+- **Cloudflare in front of Railway uses SSL mode Full, not Full (strict).** Behind the proxy, a domain's Railway certificate can stay "issuing", and that's expected.
+- **Cloudflare accepts TLS 1.0 and 1.1 by default.** Raise the minimum per zone.
 
 ## 11. Adopting the standard in a repo
 
@@ -522,10 +542,22 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 | GH-C6 | Linux runners only | Rec | repos with workflows | score |
 | GH-P1 | Public repos have SECURITY.md and a license | R | public repos | score |
 | GH-P2 | Visibility matches intent | R | repos, when the fleet lists its public repos | score |
+| CF-S1 | SSL mode is Full | R | zones serving Railway domains | score |
+| CF-S2 | HTTPS always, TLS 1.2 minimum | R | zones serving Railway domains | score |
+| CF-S3 | HSTS is on | Rec | zones serving Railway domains | score |
+| CF-D1 | DNSSEC is on | Rec | zones serving Railway domains | score |
+| CF-K1 | Cache rules never cache API paths or every path | R | zones serving Railway domains | score |
+| CF-K2 | robots.txt changes are purged | Rec | zones serving Railway domains | review |
+| CF-E1 | Development Mode is off | Rec | zones serving Railway domains | score |
+| CF-T1 | Automation uses scoped API tokens | R | Cloudflare accounts | review |
+| X-1 | Railway custom domains are proxied to their target | R | Railway custom domains | score |
+| X-2 | No DNS record points at a Railway target that's gone | R | zones serving Railway domains | score |
+| X-3 | Cloudflare doesn't cache the health check | R | web services behind Cloudflare | score |
 | X-6 | No secret-looking variable reaches a client build | R | every service | score |
 | X-7 | Railway's CI wait is backed by required checks | Rec | services that wait for CI | score |
 | X-8 | The source repo and deploy branch exist, unarchived | R | services built from a repo | score |
 | X-9 | Railway deploys the repo's default branch | Rec | services built from a repo | score |
+| X-11 | Each custom domain has a working certificate | Rec | Railway custom domains | score |
 | X-12 | The live commit includes every watched change | R | services built from a repo | score |
 
 ## 14. Specs and sources
@@ -535,5 +567,7 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 - Railway public GraphQL API: `ServiceInstance`, `Deployment.meta.serviceManifest`, `tcpProxies`, `volumeInstanceBackupScheduleList`, `Environment.variables` (names only), read through `railway api describe`. (read 2026-11-18)
 - Railway deployment records (`deployments` query): `meta.approvalReason` (`EXTERNAL_CONTRIBUTOR`), and SKIPPED deployments under leading-slash and `/**` watch patterns, read through `railway api`. (read 2026-11-19)
 - GitHub REST API: `vulnerability-alerts`, `automated-security-fixes`, `dependabot/alerts`, `secret-scanning/alerts` (`hide_secret=true`), `code-scanning/default-setup`, `rules/branches`, branch protection, `actions/permissions/workflow`, `compare`, and the org endpoints, read through `gh api` with GET only. (read 2026-11-19)
+- Railway, Working with domains: for Cloudflare-proxied custom domains use SSL/TLS mode Full; strict won't work as intended. https://docs.railway.com/networking/domains/working-with-domains (read 2026-11-19)
+- Cloudflare API v4: `zones`, `zones/{id}/settings`, `dnssec`, `dns_records`, `rulesets/phases/http_request_cache_settings/entrypoint`, GET only; Cloudflare's published IP ranges, https://www.cloudflare.com/ips/ (read 2026-11-19)
 - Railway `deploymentTriggers` (`checkSuites`, branch, repository), read through `railway api`. (read 2026-11-19)
 - GitHub, plan features for private repositories (branch protection, rulesets, secret scanning, code scanning), read through the REST API's answers for free and Team orgs. (read 2026-11-18)

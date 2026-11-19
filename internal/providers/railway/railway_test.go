@@ -98,7 +98,7 @@ func TestCollect(t *testing.T) {
 	if strings.Join(web.VariableNames, ",") != "API_BASE,DATABASE_URL" {
 		t.Errorf("variable names = %v (shared variables belong to no service)", web.VariableNames)
 	}
-	if len(web.CustomDomains) != 1 || !web.CustomDomains[0].Verified || len(web.ServiceDomains) != 1 {
+	if len(web.CustomDomains) != 1 || !web.CustomDomains[0].Verified || web.CustomDomains[0].Target != "abc123.up.railway.app" || len(web.ServiceDomains) != 1 {
 		t.Errorf("domains: %+v %+v", web.CustomDomains, web.ServiceDomains)
 	}
 	if d := web.LatestDeployment; d == nil || d.Branch != "main" || strings.Join(d.Regions, ",") != "us-west2" {

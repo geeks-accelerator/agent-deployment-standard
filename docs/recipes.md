@@ -108,6 +108,14 @@ updates:
       interval: weekly
 ```
 
+## CF-S1, CF-S2, CF-S3: a Cloudflare zone in front of Railway
+
+In the zone's **SSL/TLS** settings:
+- **Overview:** SSL mode **Full**. Not Flexible, which loops on Railway's HTTPS redirect; not Full (strict), which Railway's docs say won't work as intended.
+- **Edge Certificates:** Always Use HTTPS on; Minimum TLS Version 1.2; HSTS on once every hostname serves HTTPS.
+
+Each Railway custom domain is a **proxied** (orange cloud) CNAME to the target Railway shows for it (X-1).
+
 ## RW-V2: a volume backup schedule
 
 In the Railway dashboard: the service, then **Volumes**, then **Backups**, then add a daily schedule. Then restore once into a scratch service and record the date (RW-V3).

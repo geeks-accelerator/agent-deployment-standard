@@ -2,7 +2,7 @@
 
 This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments, scores them against the standard, saves the results over time, and writes text, JSON, Markdown and HTML reports. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
 
-**Status:** v0.3, pre-release and private. Railway and GitHub are scored. Cloudflare and Supabase are drafts in STANDARD.md.
+**Status:** v0.4, pre-release and private. Railway, GitHub and Cloudflare are scored. Supabase is a draft in STANDARD.md.
 
 ## Layout
 
@@ -15,12 +15,18 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
 - `internal/providers/github/`: GitHub's REST API.
   - Reads through `gh api --include` or `GITHUB_TOKEN`, with GET only (a guard test checks this).
   - Reads repo security settings, alert counts (secret alerts with `hide_secret=true`), branch protection, Actions token permissions, org settings, and the compare between each live commit and its branch head.
+- `internal/providers/cloudflare/`: Cloudflare's API with a read-only token, GET only.
+  - Reads zones, settings, DNSSEC, DNS records and cache rules. Zone IDs are kept out of the snapshot.
+  - Also probes each domain from outside: DNS, HTTP-to-HTTPS, HSTS, TLS 1.1.
+  - The token comes from `CLOUDFLARE_API_TOKEN` or a chmod-600 file, and is never printed.
 - `internal/repo/`: reads a local clone: Railway config files and IaC variable ownership, the pointer stub and its declines, the GitHub remote. `Discover` powers `--repos-under`.
 - `internal/classify/`: service kinds (STANDARD.md §3).
 - `internal/snapshot/`: joins providers and links each service to its clone.
 - `internal/audit/`:
   - `items.go`: the checklist in code;
-  - `railway.go`: the Railway checks, and `github.go`: the GitHub checks and X-7, X-8, X-9 and X-12;
+  - `railway.go`: the Railway checks;
+  - `github.go`: the GitHub checks and X-7, X-8, X-9 and X-12;
+  - `cloudflare.go`: the Cloudflare checks and X-1, X-2, X-3 and X-11;
   - `audit.go`: findings, scores, declines, fleet values and recorded drills.
 - `internal/history/`: results files (`--save`, skip-if-unchanged), timelines and `Compare`.
 - `internal/report/`: text, Markdown matrix, and the HTML report (`report.html.tmpl`, embedded).

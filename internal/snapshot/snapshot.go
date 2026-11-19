@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/classify"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/cloudflare"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/github"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/railway"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/repo"
@@ -17,14 +18,15 @@ import (
 // Snapshot is one read of the fleet. `deployment-audit --snapshot` prints it
 // as JSON; the scorecard scores it.
 type Snapshot struct {
-	Tool     string            `json:"tool"`
-	Version  string            `json:"version"`
-	TakenAt  time.Time         `json:"takenAt"`
-	Railway  *railway.Fleet    `json:"railway,omitempty"`
-	GitHub   *github.Fleet     `json:"github,omitempty"`
-	Repos    []repo.Repo       `json:"repos"`
-	Links    []Link            `json:"links"`
-	Problems []railway.Problem `json:"problems"`
+	Tool       string            `json:"tool"`
+	Version    string            `json:"version"`
+	TakenAt    time.Time         `json:"takenAt"`
+	Railway    *railway.Fleet    `json:"railway,omitempty"`
+	GitHub     *github.Fleet     `json:"github,omitempty"`
+	Cloudflare *cloudflare.Fleet `json:"cloudflare,omitempty"`
+	Repos      []repo.Repo       `json:"repos"`
+	Links      []Link            `json:"links"`
+	Problems   []railway.Problem `json:"problems"`
 }
 
 // Link ties a Railway service to the GitHub repo it deploys from and, when

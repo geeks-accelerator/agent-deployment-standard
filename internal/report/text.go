@@ -49,7 +49,7 @@ func Text(w io.Writer, r *audit.Results, verbose bool) {
 	if verbose {
 		group("Passing", func(f audit.Finding) bool { return f.Status == audit.Pass })
 	}
-	group("Not checked", func(f audit.Finding) bool { return f.Status == audit.NotChecked })
+	notChecked(w, r)
 
 	fmt.Fprintf(w, "\nScore: required %s, recommended %s, next level %s\n", r.Fleet.Required, r.Fleet.Recommended, r.Fleet.Next)
 	if groups := ByItem(r); len(groups) > 0 {
@@ -87,6 +87,41 @@ func Text(w io.Writer, r *audit.Results, verbose bool) {
 		for _, p := range r.Problems {
 			fmt.Fprintf(w, "  %s: %s\n", p.Scope, p.Message)
 		}
+	}
+}
+
+// notChecked collapses "not checked" findings that share an item and a
+// reason into one line with a count, so a missing token doesn't bury the report.
+func notChecked(w io.Writer, r *audit.Results) {
+	type key struct{ id, reason string }
+	counts := map[key]int{}
+	first := map[key]string{}
+	var order []key
+	for _, f := range r.Findings {
+		if f.Status != audit.NotChecked {
+			continue
+		}
+		k := key{f.ID, f.Reason}
+		if counts[k] == 0 {
+			order = append(order, k)
+			first[k] = f.Target()
+		}
+		counts[k]++
+	}
+	if len(order) == 0 {
+		return
+	}
+	total := 0
+	for _, n := range counts {
+		total += n
+	}
+	fmt.Fprintf(w, "\nNot checked (%d)\n", total)
+	for _, k := range order {
+		where := first[k]
+		if counts[k] > 1 {
+			where = fmt.Sprintf("×%d", counts[k])
+		}
+		fmt.Fprintf(w, "  %-8s %-6s %-48s %s\n", "NOT CHK", k.id, trunc(where, 48), k.reason)
 	}
 }
 

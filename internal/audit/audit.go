@@ -276,6 +276,7 @@ func Run(snap *snapshot.Snapshot, v Values, rec Recorded, now time.Time) *Result
 	}
 	c.railway()
 	c.github()
+	c.cloudflare()
 	c.applyDeclines()
 
 	res := &Results{
@@ -289,6 +290,9 @@ func Run(snap *snapshot.Snapshot, v Values, rec Recorded, now time.Time) *Result
 	}
 	if snap.GitHub != nil {
 		res.Providers = append(res.Providers, "github")
+	}
+	if snap.Cloudflare != nil {
+		res.Providers = append(res.Providers, "cloudflare")
 	}
 	sort.SliceStable(res.Findings, func(i, j int) bool {
 		a, b := res.Findings[i], res.Findings[j]

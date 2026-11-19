@@ -195,6 +195,11 @@ type rawService struct {
 				Verified          bool    `json:"verified"`
 				CertificateStatus string  `json:"certificateStatus"`
 				CDNProvider       *string `json:"cdnProvider"`
+				DNSRecords        []struct {
+					FQDN          string `json:"fqdn"`
+					RecordType    string `json:"recordType"`
+					RequiredValue string `json:"requiredValue"`
+				} `json:"dnsRecords"`
 			} `json:"status"`
 		} `json:"customDomains"`
 	} `json:"domains"`
@@ -375,6 +380,11 @@ func convertService(r rawService) ServiceInstance {
 		cd := CustomDomain{Domain: d.Domain}
 		if d.Status != nil {
 			cd.Verified, cd.CertificateStatus, cd.CDNProvider = d.Status.Verified, d.Status.CertificateStatus, deref(d.Status.CDNProvider)
+			for _, r := range d.Status.DNSRecords {
+				if strings.EqualFold(strings.TrimSuffix(r.FQDN, "."), d.Domain) && strings.Contains(r.RecordType, "CNAME") {
+					cd.Target = strings.TrimSuffix(r.RequiredValue, ".")
+				}
+			}
 		}
 		s.CustomDomains = append(s.CustomDomains, cd)
 	}
