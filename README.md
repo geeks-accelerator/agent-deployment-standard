@@ -2,7 +2,7 @@
 
 **A deployment standard your coding agents follow: Railway, GitHub, Cloudflare and Supabase.** It comes with a read-only scorecard, `deployment-audit`, that checks your live deployments against it, tracks findings over time, and writes a report you can open in a browser.
 
-> **Status: pre-release (v0.5).** Railway, GitHub, Cloudflare and Supabase are scored.
+> **Status: pre-release (v0.6).** Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Quick start
 
@@ -91,6 +91,7 @@ Exit codes:
 - **Outside-in probes are light:** three requests per custom domain, with no redirects followed.
 - **It never reads secrets.** Variables are read by name only, and the API answer it uses has no value field. Commit messages are dropped.
 - **It uses your existing login.** It never handles or reads the `railway` CLI's token file.
+- **It backs off when a provider says it's busy.** On a rate-limit answer it waits once, if the wait is a minute or less, and retries once; otherwise the read fails and its items report "not checked". It never retries in a loop, because a provider's limit is shared with your other tools, such as deploy agents.
 - **Responses are size-capped,** and the HTML report loads nothing from the network.
 
 See [SECURITY.md](SECURITY.md).

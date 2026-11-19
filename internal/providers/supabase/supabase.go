@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/railway"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/ratelimit"
 )
 
 const (
@@ -141,21 +142,39 @@ func (a *API) Get(ctx context.Context, r Request) (int, []byte, error) {
 	if hc == nil {
 		hc = &http.Client{Timeout: 60 * time.Second}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	var status int
+	var body []byte
+	for attempt := 0; attempt < 2; attempt++ {
+		var hdr http.Header
+		var err error
+		status, hdr, body, err = a.once(ctx, hc, base+path)
+		if err != nil {
+			return status, nil, fmt.Errorf("supabase: %s: %w", path, err)
+		}
+		if attempt > 0 || !ratelimit.Retry(ctx, status, hdr) {
+			break
+		}
+	}
+	return status, body, nil
+}
+
+// once sends one GET and reads the capped answer.
+func (a *API) once(ctx context.Context, hc *http.Client, u string) (int, http.Header, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+a.Token)
 	resp, err := hc.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("supabase: %w", err)
+		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil || len(body) > maxBody {
-		return resp.StatusCode, nil, fmt.Errorf("supabase: %s: response too large or unreadable", path)
+		return resp.StatusCode, nil, nil, errors.New("response too large or unreadable")
 	}
-	return resp.StatusCode, body, nil
+	return resp.StatusCode, resp.Header, body, nil
 }
 
 // CLI runs the supabase CLI's read-only commands under the person's login.
@@ -193,14 +212,26 @@ func (c *CLI) Get(ctx context.Context, r Request) (int, []byte, error) {
 			defer os.RemoveAll(dir)
 			cmd := exec.CommandContext(ctx, "supabase", args...)
 			cmd.Dir = dir
-			var out bytes.Buffer
+			var out, errOut bytes.Buffer
 			cmd.Stdout = &out
-			cmd.Stderr = io.Discard
-			err = cmd.Run()
+			cmd.Stderr = &errOut
+			if err = cmd.Run(); err != nil {
+				msg := strings.TrimSpace(errOut.String())
+				if i := strings.IndexByte(msg, '\n'); i >= 0 {
+					msg = msg[:i]
+				}
+				if len(msg) > 200 {
+					msg = msg[:200]
+				}
+				err = fmt.Errorf("%w: %s", err, msg)
+			}
 			return out.Bytes(), err
 		}
 	}
 	out, err := run(ctx, args)
+	if err != nil && ratelimit.Text(err.Error()+string(out)) && ratelimit.PauseText(ctx) {
+		out, err = run(ctx, args) // rate limited: once more
+	}
 	// The CLI may print an update notice before the JSON.
 	if i := bytes.IndexAny(out, "[{"); i >= 0 {
 		out = out[i:]

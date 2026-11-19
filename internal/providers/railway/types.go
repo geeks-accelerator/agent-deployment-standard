@@ -133,7 +133,8 @@ type Volume struct {
 	ID              string           `json:"id"`
 	ServiceID       string           `json:"serviceId,omitempty"`
 	MountPath       string           `json:"mountPath"`
-	SizeMB          float64          `json:"sizeMB"`
+	UsedMB          float64          `json:"usedMB"`  // Railway's currentSizeMB
+	LimitMB         float64          `json:"limitMB"` // the volume's size; 0 when unknown
 	BackupSchedules []BackupSchedule `json:"backupSchedules"`
 }
 

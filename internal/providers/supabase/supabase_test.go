@@ -134,3 +134,21 @@ func TestTokenFile(t *testing.T) {
 		t.Errorf("the environment wins: %q", tok)
 	}
 }
+
+func TestAPIRetriesOnceWhenLimited(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("X-RateLimit-Reset", "0")
+			http.Error(w, `{"message":"ThrottlerException: Too Many Requests"}`, http.StatusTooManyRequests)
+			return
+		}
+		w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+	st, _, err := (&API{Token: "t", Base: srv.URL + "/"}).Get(context.Background(), Request{Kind: "projects"})
+	if err != nil || st != 200 || calls != 2 {
+		t.Errorf("%d calls, status %d, %v; want one retry", calls, st, err)
+	}
+}

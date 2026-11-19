@@ -11,6 +11,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/ratelimit"
 )
 
 // fake answers queries from the synthetic fixtures in testdata.
@@ -238,5 +241,45 @@ func TestCappedBuffer(t *testing.T) {
 	c.Write([]byte("cdef"))
 	if !c.over || c.String() != "abcd" {
 		t.Errorf("capped = %q over=%v", c.String(), c.over)
+	}
+}
+
+func TestHTTPRetriesOnceWhenLimited(t *testing.T) {
+	for _, c := range []struct {
+		retryAfter string
+		wantCalls  int
+		wantErr    bool
+	}{{"0", 2, false}, {"3600", 1, true}} {
+		calls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			if calls == 1 {
+				w.Header().Set("Retry-After", c.retryAfter)
+				http.Error(w, "slow down", http.StatusTooManyRequests)
+				return
+			}
+			w.Write([]byte(`{"data":{"ok":true}}`))
+		}))
+		_, err := (&HTTP{Endpoint: srv.URL, Token: "t"}).Query(context.Background(), "query { ok }", nil)
+		srv.Close()
+		if calls != c.wantCalls || (err != nil) != c.wantErr {
+			t.Errorf("Retry-After %s: %d calls, err %v; want %d calls", c.retryAfter, calls, err, c.wantCalls)
+		}
+	}
+}
+
+func TestCLIRetriesOnceWhenLimited(t *testing.T) {
+	defer func(d time.Duration) { ratelimit.DefaultWait = d }(ratelimit.DefaultWait)
+	ratelimit.DefaultWait = 0
+	calls := 0
+	c := &CLI{run: func(context.Context, string, []string) ([]byte, []byte, error) {
+		calls++
+		if calls == 1 {
+			return nil, []byte("Error: 429 Too Many Requests"), errors.New("exit status 1")
+		}
+		return []byte(`{"data":{}}`), nil, nil
+	}}
+	if _, err := c.Query(context.Background(), "query { ok }", nil); err != nil || calls != 2 {
+		t.Errorf("%d calls, %v; want a retry after the rate limit", calls, err)
 	}
 }

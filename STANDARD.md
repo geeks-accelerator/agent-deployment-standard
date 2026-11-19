@@ -2,7 +2,7 @@
 
 **What it is:** a common standard for how coding agents set up and run deployments on Railway, GitHub, Cloudflare and Supabase. It's built from one fleet's measured configuration and failures, checked against the providers' own documentation (§13), and scored by `deployment-audit`.
 **Scorecard:** `deployment-audit` (see the [README](README.md))
-**Version:** 0.5 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
+**Version:** 0.6 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
 **Last verified:** 2026-11-19
 
 > **Start here**
@@ -81,7 +81,7 @@ The scorecard sorts every service into a kind:
 | utility-image | any other image, no domain, no schedule | RW-I1, RW-R3, live state except RW-L4, X-6 |
 
 **Only if true:**
-- RW-V2 applies to each volume.
+- RW-V2, RW-V3 and RW-V4 apply to each volume.
 - RW-E3 applies to each workspace.
 - RW-F1 and RW-F2 apply to projects.
 - RW-C1, RW-C3, RW-B4, RW-B5, RW-I2 and RW-F3 need the project's repo, passed with `--repo` or found with `--repos-under`.
@@ -221,6 +221,10 @@ The scorecard sorts every service into a kind:
 - **Done when** the volume has at least one backup schedule.
 
 **RW-V3 A restore has been done.** Next level, each volume. Checked by recorded result. *Why: a backup nobody has restored is a hope, not a backup.*
+
+**RW-V4 Volumes have headroom.** Required, each volume. *Why: a full volume stops the database or app writing, which takes it down.*
+- It warns at 80% of the volume's size and fails at 90%. A fleet can set its own levels (`diskWarnPercent`, `diskFailPercent`).
+- The finding's value is a 10% band, such as `40 to 50%`, so saved history changes only when a volume crosses one. Each saved run also keeps the exact sizes, for growth over time.
 
 ### Schema changes
 
@@ -538,6 +542,7 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 | RW-V1 | Databases have no public TCP proxy | R | database | score |
 | RW-V2 | Every volume has a backup schedule | R | volumes | score |
 | RW-V3 | A restore has been done | N | volumes | recorded |
+| RW-V4 | Volumes have headroom | R | volumes | score |
 | RW-M1 | Schema changes are ordered around the deploy | Rec | services with a database | review |
 | RW-L1 | The latest deployment didn't fail | R | every service | score |
 | RW-L2 | No deployment waits for approval over an hour | R | every service | score |

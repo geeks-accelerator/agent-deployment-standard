@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/ratelimit"
 )
 
 // maxBody caps every response, so a broken or hostile endpoint can't exhaust memory.
@@ -91,9 +93,17 @@ func (c *CLI) Query(ctx context.Context, query string, vars map[string]any) (*Re
 	}
 	args = append(args, query)
 
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	stdout, stderr, err := run(ctx, bin, args)
+	var stdout, stderr []byte
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		qctx, cancel := context.WithTimeout(ctx, timeout)
+		stdout, stderr, err = run(qctx, bin, args)
+		cancel()
+		// The CLI shows only text; a rate-limited query is retried once.
+		if err == nil || attempt > 0 || !ratelimit.Text(string(stderr)+string(stdout)) || !ratelimit.PauseText(ctx) {
+			break
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("railway api: %w: %s", err, firstLine(stderr))
 	}
@@ -159,32 +169,49 @@ func (h *HTTP) Query(ctx context.Context, query string, vars map[string]any) (*R
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
+	var status int
+	var data []byte
+	for attempt := 0; attempt < 2; attempt++ {
+		var hdr http.Header
+		status, hdr, data, err = h.post(ctx, client, endpoint, body)
+		if err != nil {
+			return nil, err
+		}
+		if attempt > 0 || !ratelimit.Retry(ctx, status, hdr) {
+			break
+		}
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+h.Token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("railway api: %w", err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
-	if err != nil {
-		return nil, fmt.Errorf("railway api: reading response: %w", err)
-	}
-	if len(data) > maxBody {
-		return nil, fmt.Errorf("railway api: response larger than %d bytes", maxBody)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("railway api: HTTP %d: %s", resp.StatusCode, firstLine(data))
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("railway api: HTTP %d: %s", status, firstLine(data))
 	}
 	var r Response
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, fmt.Errorf("railway api: response isn't JSON: %w", err)
 	}
 	return &r, nil
+}
+
+// post sends one request and reads the capped answer.
+func (h *HTTP) post(ctx context.Context, client *http.Client, endpoint string, body []byte) (int, http.Header, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+h.Token)
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("railway api: %w", err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("railway api: reading response: %w", err)
+	}
+	if len(data) > maxBody {
+		return 0, nil, nil, fmt.Errorf("railway api: response larger than %d bytes", maxBody)
+	}
+	return resp.StatusCode, resp.Header, data, nil
 }
 
 // errNoData is returned when Railway answers with errors and no data at all.

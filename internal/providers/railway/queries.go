@@ -11,7 +11,7 @@ const qWorkspacePolicy = `query($id: String!) { workspacePolicy(workspaceId: $id
 const qProject = `query($id: String!) { project(id: $id) { id name
   environments { edges { node { id name
     variables { edges { node { name serviceId updatedAt } } }
-    volumeInstances { edges { node { id mountPath serviceId currentSizeMB } } }
+    volumeInstances { edges { node { id mountPath serviceId currentSizeMB sizeMB } } }
     serviceInstances { edges { node {
       serviceId serviceName builder healthcheckPath healthcheckTimeout
       restartPolicyType restartPolicyMaxRetries drainingSeconds overlapSeconds numReplicas

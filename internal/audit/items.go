@@ -58,6 +58,8 @@ var items = []Item{
 		Fix: "Add a daily backup schedule to the volume."},
 	{ID: "RW-V3", Title: "A restore has been done", Level: Next, AppliesTo: "volumes", CheckedBy: []string{"recorded"},
 		Fix: "Restore a backup to a scratch service and record the date."},
+	{ID: "RW-V4", Title: "Volumes have headroom", Level: Required, AppliesTo: "volumes", CheckedBy: []string{"score"},
+		Fix: "Grow the volume in the service's settings, or delete data it no longer needs, before it fills."},
 	{ID: "RW-M1", Title: "Schema changes are ordered around the deploy", Level: Recommended, AppliesTo: "services with a database", CheckedBy: []string{"review"}},
 	{ID: "RW-L1", Title: "The latest deployment didn't fail", Level: Required, AppliesTo: "every service", CheckedBy: []string{"score"},
 		Fix: "Read the build or deploy log, fix it and redeploy."},

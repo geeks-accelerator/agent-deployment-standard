@@ -1,7 +1,9 @@
 package audit
 
 import (
+	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -345,6 +347,104 @@ func TestRepoBuildItems(t *testing.T) {
 		}
 		if got.Status != c.want {
 			t.Errorf("%s: %s = %q (%s), want %s", c.name, c.id, got.Status, got.Reason, c.want)
+		}
+	}
+}
+
+func TestResultsJSONStoresItemTextOnce(t *testing.T) {
+	s := good()
+	s.HealthcheckPath = "/"
+	r := runOn(fleetOf(s), nil, DefaultValues())
+	r.Measurements = []Measurement{{Project: "alpha", Service: "web", Subject: "/data", Name: "used_pct", Value: 42.5}}
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw struct {
+		Findings []map[string]any    `json:"findings"`
+		Items    map[string]itemText `json:"items"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range raw.Findings {
+		for _, k := range []string{"title", "level", "fix"} {
+			if _, ok := f[k]; ok {
+				t.Fatalf("a saved finding carries %q; item text belongs under items", k)
+			}
+		}
+	}
+	if raw.Items["RW-H1"].Title == "" || raw.Items["RW-H1"].Fix == "" {
+		t.Errorf("items should hold RW-H1's title and fix: %+v", raw.Items["RW-H1"])
+	}
+	var back Results
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(back.Findings, r.Findings) || !reflect.DeepEqual(back.Measurements, r.Measurements) {
+		t.Error("findings or measurements didn't survive a round trip")
+	}
+	if p := back.Measurements[0].Target(); p != "alpha/web:/data" {
+		t.Errorf("measurement target = %q", p)
+	}
+}
+
+func TestResultsJSONReadsSchema1(t *testing.T) {
+	v1 := `{"schema":1,"findings":[{"id":"RW-H1","level":"required","title":"A health check","project":"alpha","status":"fail","reason":"r","fix":"do it"}]}`
+	var r Results
+	if err := json.Unmarshal([]byte(v1), &r); err != nil {
+		t.Fatal(err)
+	}
+	if f := r.Findings[0]; f.Title != "A health check" || f.Level != Required || f.Fix != "do it" || r.Measurements != nil {
+		t.Errorf("schema 1 finding = %+v", f)
+	}
+}
+
+func TestVolumeHeadroom(t *testing.T) {
+	daily := []railway.BackupSchedule{{Kind: "DAILY"}}
+	cases := []struct {
+		name       string
+		used, size float64
+		values     func(*Values)
+		want       Status
+		value      string
+	}{
+		{"plenty of room", 2442, 5000, nil, Pass, "40 to 50%"},
+		{"80% warns", 4100, 5000, nil, Warn, "80 to 90%"},
+		{"90% fails", 4600, 5000, nil, Fail, "90 to 100%"},
+		{"full", 5000, 5000, nil, Fail, "100% or more"},
+		{"size unread", 100, 0, nil, NotChecked, ""},
+		{"fleet levels", 3600, 5000, func(v *Values) { v.DiskWarnPercent, v.DiskFailPercent = 60, 70 }, Fail, "70 to 80%"},
+		{"declined", 4600, 5000, func(v *Values) {
+			v.Declines = []CentralDecline{{ID: "RW-V4", Target: "alpha/web", Reason: "a cache that evicts itself"}}
+		}, Declined, "90 to 100%"},
+	}
+	for _, c := range cases {
+		f := fleetOf(good())
+		f.Projects[0].Environment.Volumes = []railway.Volume{{ServiceID: "svc-web", MountPath: "/data", UsedMB: c.used, LimitMB: c.size, BackupSchedules: daily}}
+		v := DefaultValues()
+		if c.values != nil {
+			c.values(&v)
+		}
+		r := runOn(f, nil, v)
+		var got Finding
+		for _, x := range r.Findings {
+			if x.ID == "RW-V4" {
+				got = x
+			}
+		}
+		if got.Status != c.want || got.Value != c.value {
+			t.Errorf("%s: %s %q (%s), want %s %q", c.name, got.Status, got.Value, got.Reason, c.want, c.value)
+		}
+		measured := map[string]float64{}
+		for _, m := range r.Measurements {
+			measured[m.Target()+" "+m.Name] = m.Value
+		}
+		if c.size > 0 && (measured["alpha/web:/data used_mb"] != c.used || measured["alpha/web:/data limit_mb"] != c.size) {
+			t.Errorf("%s: measurements %v", c.name, measured)
+		}
+		if c.size == 0 && len(r.Measurements) != 0 {
+			t.Errorf("%s: nothing should be measured without a size: %v", c.name, r.Measurements)
 		}
 	}
 }

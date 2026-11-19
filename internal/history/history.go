@@ -19,8 +19,14 @@ import (
 // FileName is the results file name for a run: its UTC time, sortable.
 func FileName(t time.Time) string { return t.UTC().Format("2006-01-02T150405Z") + ".json" }
 
+// MaxGap is the longest a saved history goes without a new run while the
+// audit keeps running: an unchanged run is still saved once the latest saved
+// run is this old, so measurements are kept at least daily.
+const MaxGap = 24 * time.Hour
+
 // Save writes res into dir, unless every finding matches the latest saved
-// run and always is false. It returns the path written, or "" when skipped.
+// run, that run is under MaxGap old, and always is false. It returns the path
+// written, or "" when skipped.
 func Save(dir string, res *audit.Results, always bool) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
@@ -30,11 +36,11 @@ func Save(dir string, res *audit.Results, always bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if len(runs) > 0 && Same(runs[len(runs)-1], res) {
+		if last := len(runs) - 1; last >= 0 && Same(runs[last], res) && res.TakenAt.Sub(runs[last].TakenAt) < MaxGap {
 			return "", nil
 		}
 	}
-	b, err := json.MarshalIndent(res, "", "  ")
+	b, err := json.Marshal(res) // compact: history is kept in git
 	if err != nil {
 		return "", err
 	}

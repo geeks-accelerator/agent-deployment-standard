@@ -2,7 +2,7 @@
 
 This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments, scores them against the standard, saves the results over time, and writes text, JSON, Markdown and HTML reports. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
 
-**Status:** v0.5, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
+**Status:** v0.6, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Layout
 
@@ -19,6 +19,7 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
   - Reads zones, settings, DNSSEC, DNS records and cache rules. Zone IDs are kept out of the snapshot.
   - Also probes each domain from outside: DNS, HTTP-to-HTTPS, HSTS, TLS 1.1.
   - The token comes from `CLOUDFLARE_API_TOKEN` or a chmod-600 file, and is never printed.
+- `internal/providers/ratelimit/`: what every transport does on a rate-limit answer: wait once (a minute at most), retry once, never loop.
 - `internal/providers/supabase/`: Supabase, GET only.
   - With a personal access token, the Management API, advisors included. Without one, the `supabase` CLI's `list` and `get` commands under the person's login, with no advisors.
   - A guard test fails if the package names a CLI subcommand that writes.
@@ -32,7 +33,7 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
   - `cloudflare.go`: the Cloudflare checks and X-1, X-2, X-3 and X-11;
   - `supabase.go`: the Supabase checks and X-4, filed under the Railway project that uses each database;
   - `audit.go`: findings, scores, declines, fleet values and recorded drills.
-- `internal/history/`: results files (`--save`, skip-if-unchanged), timelines and `Compare`.
+- `internal/history/`: results files (`--save`, compact JSON), timelines and `Compare`. A run is skipped when its findings match the latest saved run and that run is under a day old.
 - `internal/report/`: text, Markdown matrix, and the HTML report (`report.html.tmpl`, embedded).
 - `internal/guard/`: guard tests that keep the code, the standard and the docs in step.
 - `docs/adopting.md`: the steps a project's agent follows. `docs/recipes.md`: snippets per item.
@@ -50,6 +51,8 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
 - **Results stay comparable.**
   - A finding's `Value` never holds anything time-relative, because `--save` compares values.
   - Bump `audit.SchemaVersion` when `Results` changes shape, and keep `history.Load` reading old versions.
+  - Numbers that change every run (sizes, usage) go in `Results.Measurements` through `checker.measure`, never in a finding's value. A finding's value holds a band, such as `40 to 50%`.
+  - Item text (title, level, fix) is written once per results file, under `items`, and restored on read.
 - **Scrub everything.** No real project, service, domain, org, workspace or person's name appears in this repo: not in code, docs, fixtures, tests or commit messages. Evidence is anonymous aggregates; fixtures are synthetic (`example-org/alpha`).
 - **Every restriction names the harm it prevents.**
 - **Writing:** plain, direct sentences. No em dashes.

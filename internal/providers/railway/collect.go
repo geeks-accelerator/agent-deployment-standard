@@ -233,6 +233,7 @@ type rawEnvironment struct {
 				MountPath     string  `json:"mountPath"`
 				ServiceID     *string `json:"serviceId"`
 				CurrentSizeMB float64 `json:"currentSizeMB"`
+				SizeMB        float64 `json:"sizeMB"`
 			} `json:"node"`
 		} `json:"edges"`
 	} `json:"volumeInstances"`
@@ -328,7 +329,7 @@ func (c *collector) project(ctx context.Context, p *Project) {
 	sort.Slice(out.Services, func(i, j int) bool { return out.Services[i].Name < out.Services[j].Name })
 
 	for _, e := range env.VolumeInstances.Edges {
-		v := Volume{ID: e.Node.ID, ServiceID: deref(e.Node.ServiceID), MountPath: e.Node.MountPath, SizeMB: e.Node.CurrentSizeMB}
+		v := Volume{ID: e.Node.ID, ServiceID: deref(e.Node.ServiceID), MountPath: e.Node.MountPath, UsedMB: e.Node.CurrentSizeMB, LimitMB: e.Node.SizeMB}
 		var bs struct {
 			List []BackupSchedule `json:"volumeInstanceBackupScheduleList"`
 		}

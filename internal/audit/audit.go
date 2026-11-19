@@ -18,10 +18,13 @@ import (
 
 // SchemaVersion is the results file format. Bump it whenever Results changes
 // shape; the history reader keeps reading every version it has written.
-const SchemaVersion = 1
+//
+//  1. Findings carry their item's title, level and fix.
+//  2. Each item's text is stored once, under "items"; measurements are added.
+const SchemaVersion = 2
 
 // StandardVersion is the STANDARD.md version these checks implement.
-const StandardVersion = "0.5"
+const StandardVersion = "0.6"
 
 // Level is how much an item matters.
 type Level string
@@ -80,8 +83,8 @@ func (i Item) Scored() bool {
 // Finding is one item checked against one target.
 type Finding struct {
 	ID      string `json:"id"`
-	Level   Level  `json:"level"`
-	Title   string `json:"title"`
+	Level   Level  `json:"level,omitempty"` // from the item; stored once per file since schema 2
+	Title   string `json:"title,omitempty"` // likewise
 	Project string `json:"project,omitempty"`
 	Service string `json:"service,omitempty"`
 	Subject string `json:"subject,omitempty"` // a volume's mount path, a workspace, a repo
@@ -92,19 +95,35 @@ type Finding struct {
 }
 
 // Target names what the finding is about: "project/service:subject".
-func (f Finding) Target() string {
-	t := f.Project
-	if f.Service != "" {
-		t += "/" + f.Service
+func (f Finding) Target() string { return target(f.Project, f.Service, f.Subject) }
+
+func target(project, service, subject string) string {
+	t := project
+	if service != "" {
+		t += "/" + service
 	}
-	if f.Subject != "" {
+	if subject != "" {
 		if t != "" {
 			t += ":"
 		}
-		t += f.Subject
+		t += subject
 	}
 	return t
 }
+
+// Measurement is one number read for a target, such as a volume's used
+// percentage. Saved runs keep them, so later runs can show growth and the
+// change in running totals. Never a secret, never text.
+type Measurement struct {
+	Project string  `json:"project,omitempty"`
+	Service string  `json:"service,omitempty"`
+	Subject string  `json:"subject,omitempty"`
+	Name    string  `json:"name"`
+	Value   float64 `json:"value"`
+}
+
+// Target names what the measurement is about, as Finding.Target does.
+func (m Measurement) Target() string { return target(m.Project, m.Service, m.Subject) }
 
 // Key identifies a finding across runs.
 func (f Finding) Key() string { return f.ID + " · " + f.Target() }
@@ -156,18 +175,75 @@ func (s *Score) add(f Finding) {
 
 // Results is one audit run. It's what --save writes and --history reads.
 type Results struct {
-	Schema      int               `json:"schema"`
-	Tool        string            `json:"tool"`
-	Version     string            `json:"version"`
-	Standard    string            `json:"standard"`
-	TakenAt     time.Time         `json:"takenAt"`
-	Environment string            `json:"environment"`
-	Providers   []string          `json:"providers"`
-	Fleet       Score             `json:"fleet"`
-	Projects    map[string]Score  `json:"projects"`
-	Findings    []Finding         `json:"findings"`
-	CantCheck   []Item            `json:"cantCheck"` // test and review items the scorecard can't see
-	Problems    []railway.Problem `json:"problems"`
+	Schema       int               `json:"schema"`
+	Tool         string            `json:"tool"`
+	Version      string            `json:"version"`
+	Standard     string            `json:"standard"`
+	TakenAt      time.Time         `json:"takenAt"`
+	Environment  string            `json:"environment"`
+	Providers    []string          `json:"providers"`
+	Fleet        Score             `json:"fleet"`
+	Projects     map[string]Score  `json:"projects"`
+	Findings     []Finding         `json:"findings"`
+	Measurements []Measurement     `json:"measurements"`
+	CantCheck    []Item            `json:"cantCheck"` // test and review items the scorecard can't see
+	Problems     []railway.Problem `json:"problems"`
+}
+
+// itemText is an item's text, written once per results file.
+type itemText struct {
+	Title string `json:"title"`
+	Level Level  `json:"level"`
+	Fix   string `json:"fix,omitempty"`
+}
+
+// results is Results without its JSON methods.
+type results Results
+
+// MarshalJSON writes each finding without its item's title, level and fix,
+// and writes those once per item under "items". It halves the file.
+func (r Results) MarshalJSON() ([]byte, error) {
+	out := struct {
+		*results
+		Items map[string]itemText `json:"items"`
+	}{Items: map[string]itemText{}}
+	slim := r
+	slim.Findings = make([]Finding, len(r.Findings))
+	for i, f := range r.Findings {
+		if _, ok := out.Items[f.ID]; !ok {
+			it := itemByID[f.ID]
+			out.Items[f.ID] = itemText{Title: f.Title, Level: f.Level, Fix: it.Fix}
+		}
+		f.Title, f.Level, f.Fix = "", "", ""
+		slim.Findings[i] = f
+	}
+	out.results = (*results)(&slim)
+	return json.Marshal(out)
+}
+
+// UnmarshalJSON reads every schema version: findings get their item's text
+// back from "items", and a fail or warn gets its fix.
+func (r *Results) UnmarshalJSON(b []byte) error {
+	var in struct {
+		*results
+		Items map[string]itemText `json:"items"`
+	}
+	in.results = (*results)(r)
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	for i := range r.Findings {
+		f := &r.Findings[i]
+		it, ok := in.Items[f.ID]
+		if !ok {
+			continue // schema 1: the text is on the finding
+		}
+		f.Title, f.Level = it.Title, it.Level
+		if f.Status == Fail || f.Status == Warn {
+			f.Fix = it.Fix
+		}
+	}
+	return nil
 }
 
 // Failed reports whether any required item failed: the exit-code-1 rule.
@@ -195,6 +271,8 @@ type Values struct {
 	DrillDays            int               `json:"drillDays"`
 	AlertCriticalDays    int               `json:"alertCriticalDays"`
 	AlertHighDays        int               `json:"alertHighDays"`
+	DiskWarnPercent      int               `json:"diskWarnPercent"`         // a volume or database disk this full warns
+	DiskFailPercent      int               `json:"diskFailPercent"`         // and this full fails
 	PublicRepos          []string          `json:"publicRepos,omitempty"`   // "owner/name"; when set, GH-P2 checks visibility against it
 	Critical             []string          `json:"critical,omitempty"`      // "project/service"
 	SupabaseLinks        map[string]string `json:"supabaseLinks,omitempty"` // Supabase project name -> Railway project, for clones not scanned
@@ -216,6 +294,7 @@ func DefaultValues() Values {
 		HealthTimeoutMin: 10, HealthTimeoutMax: 120, DrainingMin: 30, RestartRetriesMin: 10,
 		AllowedBranches: []string{"main", "master"}, StaleDays: 180, ApprovalGraceMinutes: 60,
 		StuckMinutes: 30, DrillDays: 365, AlertCriticalDays: 7, AlertHighDays: 30,
+		DiskWarnPercent: 80, DiskFailPercent: 90,
 	}
 }
 
@@ -284,7 +363,7 @@ func Run(snap *snapshot.Snapshot, v Values, rec Recorded, now time.Time) *Result
 	res := &Results{
 		Schema: SchemaVersion, Tool: "deployment-audit", Version: version.Version, Standard: StandardVersion,
 		TakenAt: snap.TakenAt, Environment: "", Providers: []string{}, Projects: map[string]Score{},
-		Findings: c.findings, CantCheck: []Item{}, Problems: snap.Problems,
+		Findings: c.findings, Measurements: c.measured, CantCheck: []Item{}, Problems: snap.Problems,
 	}
 	if snap.Railway != nil {
 		res.Environment = snap.Railway.Environment
@@ -328,6 +407,16 @@ func Run(snap *snapshot.Snapshot, v Values, rec Recorded, now time.Time) *Result
 	if res.Findings == nil {
 		res.Findings = []Finding{}
 	}
+	if res.Measurements == nil {
+		res.Measurements = []Measurement{}
+	}
+	sort.SliceStable(res.Measurements, func(i, j int) bool {
+		a, b := res.Measurements[i], res.Measurements[j]
+		if a.Target() != b.Target() {
+			return a.Target() < b.Target()
+		}
+		return a.Name < b.Name
+	})
 	if res.Problems == nil {
 		res.Problems = []railway.Problem{}
 	}
@@ -341,7 +430,13 @@ type checker struct {
 	now      time.Time
 	repos    map[string]*repo.Repo
 	findings []Finding
+	measured []Measurement
 	label    map[string]string // project ID -> the name findings use
+}
+
+// measure records one number for a target; see Measurement.
+func (c *checker) measure(project, service, subject, name string, v float64) {
+	c.measured = append(c.measured, Measurement{Project: project, Service: service, Subject: subject, Name: name, Value: v})
 }
 
 func (c *checker) add(id, project, service, subject string, st Status, reason, value string) {

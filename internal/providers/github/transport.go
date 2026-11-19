@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/ratelimit"
 )
 
 const (
@@ -27,7 +29,17 @@ const (
 type Response struct {
 	Status int
 	Body   []byte
-	Next   string // the next page's path, from the Link header
+	Next   string      // the next page's path, from the Link header
+	Header http.Header // for rate limits
+}
+
+// get sends a request through once, and once more when GitHub says to wait.
+func get(ctx context.Context, once func() (*Response, error)) (*Response, error) {
+	r, err := once()
+	if err == nil && ratelimit.Retry(ctx, r.Status, r.Header) {
+		r, err = once()
+	}
+	return r, err
 }
 
 // Transport sends one GET.
@@ -78,18 +90,20 @@ func (c *CLI) Get(ctx context.Context, path string) (*Response, error) {
 	if timeout == 0 {
 		timeout = 60 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	// gh exits non-zero on 4xx but still prints the status line and body.
-	stdout, stderr, err := run(ctx, []string{"api", "--method", "GET", "--include",
-		"-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2022-11-28", path})
-	if !bytes.HasPrefix(stdout, []byte("HTTP/")) {
-		if err == nil {
-			err = fmt.Errorf("no HTTP response")
+	return get(ctx, func() (*Response, error) {
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		// gh exits non-zero on 4xx but still prints the status line and body.
+		stdout, stderr, err := run(ctx, []string{"api", "--method", "GET", "--include",
+			"-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2022-11-28", path})
+		if !bytes.HasPrefix(stdout, []byte("HTTP/")) {
+			if err == nil {
+				err = fmt.Errorf("no HTTP response")
+			}
+			return nil, fmt.Errorf("gh api %s: %v: %s", path, err, firstLine(stderr))
 		}
-		return nil, fmt.Errorf("gh api %s: %v: %s", path, err, firstLine(stderr))
-	}
-	return parseIncluded(stdout)
+		return parseIncluded(stdout)
+	})
 }
 
 // parseIncluded reads `gh api --include` output: a status line, headers, a blank line, the body.
@@ -108,7 +122,7 @@ func parseIncluded(b []byte) (*Response, error) {
 		return nil, fmt.Errorf("gh api: headers: %w", err)
 	}
 	body, _ := io.ReadAll(r)
-	return &Response{Status: code, Body: body, Next: nextPath(hdr.Get("Link"))}, nil
+	return &Response{Status: code, Body: body, Next: nextPath(hdr.Get("Link")), Header: http.Header(hdr)}, nil
 }
 
 // HTTP calls the REST API with a token.
@@ -128,26 +142,28 @@ func (h *HTTP) Get(ctx context.Context, path string) (*Response, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 60 * time.Second}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+strings.TrimPrefix(path, "/"), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("Authorization", "Bearer "+h.Token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("github: %w", err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > maxBody {
-		return nil, fmt.Errorf("github: response larger than %d bytes", maxBody)
-	}
-	return &Response{Status: resp.StatusCode, Body: body, Next: nextPath(resp.Header.Get("Link"))}, nil
+	return get(ctx, func() (*Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+strings.TrimPrefix(path, "/"), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+		req.Header.Set("Authorization", "Bearer "+h.Token)
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("github: %w", err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(body) > maxBody {
+			return nil, fmt.Errorf("github: response larger than %d bytes", maxBody)
+		}
+		return &Response{Status: resp.StatusCode, Body: body, Next: nextPath(resp.Header.Get("Link")), Header: resp.Header}, nil
+	})
 }
 
 type limited struct {

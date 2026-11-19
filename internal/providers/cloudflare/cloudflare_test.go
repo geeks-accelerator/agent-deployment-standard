@@ -83,3 +83,21 @@ func TestNoTokenIsAProblemNotAnError(t *testing.T) {
 		t.Errorf("fleet %+v, problems %+v", f, problems)
 	}
 }
+
+func TestGetRetriesOnceWhenLimited(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("Retry-After", "0")
+			http.Error(w, `{"success":false}`, http.StatusTooManyRequests)
+			return
+		}
+		w.Write([]byte(`{"success":true,"result":[]}`))
+	}))
+	defer srv.Close()
+	st, _, err := (&Client{Token: "t", Base: srv.URL + "/"}).Get(context.Background(), "zones")
+	if err != nil || st != 200 || calls != 2 {
+		t.Errorf("%d calls, status %d, %v; want one retry", calls, st, err)
+	}
+}

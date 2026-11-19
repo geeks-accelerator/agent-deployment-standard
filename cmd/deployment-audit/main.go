@@ -427,7 +427,7 @@ func runAudit(args []string, stdout, stderr io.Writer) int {
 			return fail(stderr, "--save: %v", err)
 		}
 		if path == "" {
-			fmt.Fprintf(stderr, "Nothing changed since the last saved run; %s not written to.\n", saveDir)
+			fmt.Fprintf(stderr, "Nothing changed since the last saved run, which is under a day old; %s not written to.\n", saveDir)
 		} else {
 			fmt.Fprintf(stderr, "Saved %s\n", path)
 		}

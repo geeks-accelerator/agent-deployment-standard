@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 (2026-11-19)
+
+The first step of capacity checks. **Can newly fail:** RW-V4 (required). Standard version 0.6.
+
+- **RW-V4 Volumes have headroom:** warns at 80% of a volume's size and fails at 90%. The levels are fleet values (`diskWarnPercent`, `diskFailPercent`). The snapshot's volume `sizeMB` is now `usedMB`, next to the new `limitMB`.
+- **Results schema 2.** Saved runs keep measurements: numbers such as each volume's used and total size, for growth over time. Each item's title, level and fix are written once per file instead of on every finding, and files are compact JSON: about half the size. Schema 1 files still load.
+- **History keeps a run at least daily.** `--save` still skips a run whose findings match the latest saved run, but only while that run is under a day old.
+- **Rate limits:** every transport (Railway, GitHub, Cloudflare, Supabase) waits once when a provider says it's busy, if the wait is a minute or less, then retries once. It never loops.
+- The Supabase CLI path keeps the first line of the CLI's error output.
+
 ## 0.5.0 (2026-11-19)
 
 Supabase is scored. **Can newly fail:** SB-A1, SB-B1 and SB-P1 (required), and SB-A2, SB-N1 and X-4 (recommended). Standard version 0.5.

@@ -152,3 +152,22 @@ func TestTargetsFrom(t *testing.T) {
 		t.Errorf("targets = %+v", ts)
 	}
 }
+
+func TestHTTPRetriesOnceWhenLimited(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", "0")
+			http.Error(w, "rate limited", http.StatusForbidden)
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	r, err := (&HTTP{Token: "t", Base: srv.URL + "/"}).Get(context.Background(), "repos/x/y")
+	if err != nil || r.Status != 200 || calls != 2 {
+		t.Errorf("%d calls, %v, %v; want one retry", calls, r, err)
+	}
+}

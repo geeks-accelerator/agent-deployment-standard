@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/railway"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/ratelimit"
 )
 
 const (
@@ -160,25 +161,43 @@ func (c *Client) Get(ctx context.Context, path string) (int, *envelope, error) {
 	if hc == nil {
 		hc = &http.Client{Timeout: 60 * time.Second}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+strings.TrimPrefix(path, "/"), nil)
+	var status int
+	var body []byte
+	for attempt := 0; attempt < 2; attempt++ {
+		var hdr http.Header
+		var err error
+		status, hdr, body, err = c.once(ctx, hc, base+strings.TrimPrefix(path, "/"))
+		if err != nil {
+			return status, nil, fmt.Errorf("cloudflare: reading %s: %w", path, err)
+		}
+		if attempt > 0 || !ratelimit.Retry(ctx, status, hdr) {
+			break
+		}
+	}
+	var e envelope
+	if err := json.Unmarshal(body, &e); err != nil {
+		return status, nil, fmt.Errorf("cloudflare: %s isn't JSON", path)
+	}
+	return status, &e, nil
+}
+
+// once sends one GET and reads the capped answer.
+func (c *Client) once(ctx context.Context, hc *http.Client, u string) (int, http.Header, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	resp, err := hc.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("cloudflare: %w", err)
+		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil || len(body) > maxBody {
-		return resp.StatusCode, nil, fmt.Errorf("cloudflare: reading %s: response too large or unreadable", path)
+		return resp.StatusCode, nil, nil, errors.New("response too large or unreadable")
 	}
-	var e envelope
-	if err := json.Unmarshal(body, &e); err != nil {
-		return resp.StatusCode, nil, fmt.Errorf("cloudflare: %s isn't JSON", path)
-	}
-	return resp.StatusCode, &e, nil
+	return resp.StatusCode, resp.Header, body, nil
 }
 
 // Collect reads every zone the token can see (when there is a token) and

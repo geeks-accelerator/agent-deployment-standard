@@ -55,10 +55,11 @@ func TestSaveSkipsUnchanged(t *testing.T) {
 	if p, err := Save(dir, a, false); err != nil || p == "" {
 		t.Fatalf("first save: %q %v", p, err)
 	}
-	b := run(2, f("RW-V2", "db", audit.Fail, "none"))
+	b := run(1, f("RW-V2", "db", audit.Fail, "none"))
+	b.TakenAt = b.TakenAt.Add(23 * time.Hour)
 	b.Findings[0].Reason = "different words, same finding"
 	if p, err := Save(dir, b, false); err != nil || p != "" {
-		t.Errorf("an unchanged run should be skipped: %q %v", p, err)
+		t.Errorf("an unchanged run under a day after the last should be skipped: %q %v", p, err)
 	}
 	if p, err := Save(dir, b, true); err != nil || p == "" {
 		t.Errorf("--always should write: %q %v", p, err)
@@ -67,8 +68,12 @@ func TestSaveSkipsUnchanged(t *testing.T) {
 	if p, err := Save(dir, c, false); err != nil || p == "" {
 		t.Errorf("a changed run should be written: %q %v", p, err)
 	}
+	d := run(4, f("RW-V2", "db", audit.Pass, "daily"))
+	if p, err := Save(dir, d, false); err != nil || p == "" {
+		t.Errorf("an unchanged run a day after the last should be written, to keep measurements daily: %q %v", p, err)
+	}
 	runs, err := Load(dir)
-	if err != nil || len(runs) != 3 || !runs[0].TakenAt.Before(runs[2].TakenAt) {
+	if err != nil || len(runs) != 4 || !runs[0].TakenAt.Before(runs[3].TakenAt) {
 		t.Fatalf("load: %d runs, %v", len(runs), err)
 	}
 	os.WriteFile(filepath.Join(dir, "future.json"), []byte(`{"schema": 99}`), 0o644)

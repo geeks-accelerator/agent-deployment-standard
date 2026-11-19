@@ -410,7 +410,7 @@ func (c *checker) volume(project, service string, v railway.Volume) {
 	case v.BackupSchedules == nil:
 		c.add("RW-V2", project, service, v.MountPath, NotChecked, "backup schedules couldn't be read", "")
 	case len(v.BackupSchedules) == 0:
-		c.add("RW-V2", project, service, v.MountPath, Fail, fmt.Sprintf("the volume at %s (%.0f MB) has no backup schedule", v.MountPath, v.SizeMB), "none")
+		c.add("RW-V2", project, service, v.MountPath, Fail, fmt.Sprintf("the volume at %s (%.0f MB) has no backup schedule", v.MountPath, v.UsedMB), "none")
 	default:
 		var kinds []string
 		for _, b := range v.BackupSchedules {
@@ -419,6 +419,43 @@ func (c *checker) volume(project, service string, v railway.Volume) {
 		c.add("RW-V2", project, service, v.MountPath, Pass, "backed up: "+strings.Join(kinds, ", "), strings.Join(kinds, " "))
 	}
 	c.recorded("RW-V3", project, service, v.MountPath, project+"/"+service+":"+v.MountPath, "restore")
+
+	if v.LimitMB <= 0 {
+		c.add("RW-V4", project, service, v.MountPath, NotChecked, "the volume's size wasn't read", "")
+		return
+	}
+	pct := 100 * v.UsedMB / v.LimitMB
+	c.measure(project, service, v.MountPath, "used_mb", v.UsedMB)
+	c.measure(project, service, v.MountPath, "limit_mb", v.LimitMB)
+	c.measure(project, service, v.MountPath, "used_pct", pct)
+	used := fmt.Sprintf("%.0f of %.0f MB used (%.0f%%)", v.UsedMB, v.LimitMB, pct)
+	c.add("RW-V4", project, service, v.MountPath, c.headroom(pct), used, band(pct))
+}
+
+// headroom is the status for a disk or volume this full, by the fleet's
+// warn and fail percentages.
+func (c *checker) headroom(pct float64) Status {
+	switch {
+	case pct >= float64(c.v.DiskFailPercent):
+		return Fail
+	case pct >= float64(c.v.DiskWarnPercent):
+		return Warn
+	}
+	return Pass
+}
+
+// band is a percentage rounded down to its tens, such as "40 to 50%". A
+// finding's value holds the band, not the number, so a run is only "changed"
+// when usage crosses a band.
+func band(pct float64) string {
+	if pct >= 100 {
+		return "100% or more"
+	}
+	lo := int(pct/10) * 10
+	if lo < 0 {
+		lo = 0
+	}
+	return fmt.Sprintf("%d to %d%%", lo, lo+10)
 }
 
 // recorded checks a drill entered by hand.
