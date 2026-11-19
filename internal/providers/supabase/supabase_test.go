@@ -3,12 +3,15 @@ package supabase
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fake map[string]string // kind or kind/ref -> body; missing is a 404
@@ -214,5 +217,75 @@ pg_stat_database_deadlocks_total{supabase_identifier="` + ref + `"} 2
 	readMetrics([]byte("pg_up 1\n"), &q)
 	if q.Metrics != nil {
 		t.Error("a scrape without the kept series leaves Metrics nil")
+	}
+}
+
+func TestFingerprint(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"  plan:\n\tQuery Text: WITH pgrst_source AS (SELECT 1) pgrst_body , LATERAL \"public\".\"search_chunks\"(\"q\" := x)\n\tLimit (cost=1.0)",
+			"Data API call to public.search_chunks"},
+		{"  plan:\n\tQuery Text: WITH pgrst_source AS (SELECT pgrst_call.pgrst_scalar FROM (SELECT \"public\".\"match_profiles\"() pgrst_scalar) pgrst_call) SELECT 1",
+			"Data API call to public.match_profiles"},
+		{"  statement: SELECT \"public\".\"f\"(1)", "SELECT \"public\".\"f\"(?)"},
+		{"  statement: SELECT * FROM users WHERE email = 'a@example.com' AND id IN (1, 2, 3) /* app=web */",
+			"SELECT * FROM users WHERE email = ? AND id IN (?, ...)"},
+		{"  execute S_1: UPDATE t SET n = 42.5 WHERE k = $1 AND body = $$secret text$$",
+			"UPDATE t SET n = ? WHERE k = $? AND body = ?"},
+		{"  statement: select E'it''s' as x", "select ? as x"},
+	}
+	for _, c := range cases {
+		if got := fingerprint(c.in); got != c.want {
+			t.Errorf("fingerprint(%q)\n got %q\nwant %q", c.in, got, c.want)
+		}
+	}
+	if got := fingerprint("statement: " + strings.Repeat("x", 400)); len(got) != 303 {
+		t.Errorf("long statements are cut to 300 characters: %d", len(got))
+	}
+}
+
+func TestSlowStatements(t *testing.T) {
+	var msgs []string
+	for i := 0; i < 12; i++ {
+		msgs = append(msgs, fmt.Sprintf("duration: %d.5 ms  statement: SELECT * FROM t%d WHERE id = 77777", 100+i, i))
+	}
+	msgs = append(msgs, "duration: 5000 ms  statement: SELECT * FROM t0 WHERE id = 88888", "no duration here")
+	got := slowStatements(msgs)
+	if len(got) != 10 {
+		t.Fatalf("keeps the 10 slowest in total: %d", len(got))
+	}
+	if top := got[0]; top.Fingerprint != "SELECT * FROM t0 WHERE id = ?" || top.Count != 2 || top.MaxMs != 5000 || top.TotalMs != 5100.5 {
+		t.Errorf("top: %+v; the two t0 lines group, and identifiers keep their digits", top)
+	}
+	for _, s := range got {
+		if strings.Contains(s.Fingerprint, "77777") || strings.Contains(s.Fingerprint, "88888") {
+			t.Errorf("a literal survived: %q", s.Fingerprint)
+		}
+	}
+	if s := slowStatements(nil); s == nil || len(s) != 0 {
+		t.Error("no lines read means an empty list, not nil")
+	}
+	q := slowLogQuery(time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC))
+	if !strings.Contains(q, "iso_timestamp_start=2026-11-18T12%3A00%3A00Z") || !strings.Contains(q, "source+%3D+%27postgres_logs%27") {
+		t.Errorf("query: %s", q)
+	}
+}
+
+func TestAPISlowLogRequest(t *testing.T) {
+	var got url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/projects/abc/analytics/endpoints/logs" {
+			w.WriteHeader(400)
+			return
+		}
+		got = r.URL.Query()
+		w.Write([]byte(`{"result":[]}`))
+	}))
+	defer srv.Close()
+	st, _, err := (&API{Token: "t", Base: srv.URL + "/"}).Get(context.Background(), Request{Kind: "slowlog", Ref: "abc"})
+	if err != nil || st != 200 {
+		t.Fatalf("status %d, %v", st, err)
+	}
+	if !strings.Contains(got.Get("sql"), "like '%duration:%'") || got.Get("iso_timestamp_end") == "" {
+		t.Errorf("the SQL must arrive intact: %v", got)
 	}
 }

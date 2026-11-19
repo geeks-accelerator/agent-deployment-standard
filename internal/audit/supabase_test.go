@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -225,5 +226,31 @@ func TestSupabaseMetricsMeasurements(t *testing.T) {
 	}
 	if _, ok := got["slot_lag_bytes"]; ok {
 		t.Error("no slots, so no slot lag measurement")
+	}
+}
+
+func TestSlowStatementsStayOutOfHistory(t *testing.T) {
+	r := sbRun(t, sbCase{project: func(p *supabase.Project) {
+		p.SlowStatements = []supabase.SlowStatement{{Fingerprint: "Data API call to public.search_chunks", Count: 39, MaxMs: 11775, TotalMs: 400000}}
+	}})
+	if len(r.SlowStatements) != 1 || r.SlowStatements[0].Project != "alpha" {
+		t.Fatalf("slow statements: %+v", r.SlowStatements)
+	}
+	got := map[string]float64{}
+	for _, m := range r.Measurements {
+		got[m.Name] = m.Value
+	}
+	if got["slow_statements_24h"] != 39 || got["slowest_statement_ms"] != 11775 {
+		t.Errorf("measurements: %v", got)
+	}
+	b, _ := json.Marshal(r)
+	if strings.Contains(string(b), "search_chunks") {
+		t.Error("statement shapes must never be written to a results file")
+	}
+	unread := sbRun(t, sbCase{})
+	for _, m := range unread.Measurements {
+		if m.Name == "slow_statements_24h" {
+			t.Error("an unread log isn't measured as zero")
+		}
 	}
 }

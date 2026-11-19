@@ -2,7 +2,7 @@
 
 **A deployment standard your coding agents follow: Railway, GitHub, Cloudflare and Supabase.** It comes with a read-only scorecard, `deployment-audit`, that checks your live deployments against it, tracks findings over time, and writes a report you can open in a browser.
 
-> **Status: pre-release (v0.10).** Railway, GitHub, Cloudflare and Supabase are scored.
+> **Status: pre-release (v0.11).** Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Quick start
 
@@ -22,7 +22,7 @@ Save it to `~/.config/deployment-audit/cloudflare-token` and `chmod 600` the fil
 For Supabase, it runs the `supabase` CLI's read-only commands under your existing login: projects, backups, SSL enforcement and network restrictions. To read the advisors, disk, compute size and metrics too, create a scoped access token:
 - **Resource access:** Organization, with the organizations to audit.
 - **Permissions:** preset "No access", then Read on Projects (account-wide), Project Settings, Advisors, Logs, Backups, Network Restrictions, Read-only Mode, SSL Enforcement, Add-ons and Disk Config. Nothing that reads API keys, secrets or table data.
-- **Logs** is the one to think about: it also allows reading project logs, which can hold user data. The scorecard uses it for the metrics scrape, and never stores log text.
+- **Logs** is the one to think about: it also allows reading project logs, which can hold user data. The scorecard uses it for the metrics scrape and for the last day's slow-statement lines, and never stores log text.
 
 Save it to `~/.config/deployment-audit/supabase-token` (`chmod 600`) or set `SUPABASE_ACCESS_TOKEN`. The scorecard only ever sends GET requests with it.
 
@@ -51,7 +51,7 @@ To switch a project over, give its coding agent one line:
   - `--save history/` keeps one results file per run, and skips the write when nothing changed.
   - `--history history/` shows when each finding first failed, when it was fixed, and whether it came back.
 - **Writes reports:**
-  - `--html report.html` is one self-contained page. Its Capacity section shows storage use and growth, each Railway service's CPU, memory and latency, each Supabase database's readings and what changed since the previous saved run, and Railway's usage estimates, with hints such as idle services or memory that's climbing. The Markdown status page leaves capacity out, since it's usually committed;
+  - `--html report.html` is one self-contained page. Its Capacity section shows storage use and growth, each Railway service's CPU, memory and latency, each Supabase database's readings and what changed since the previous saved run, the slowest statements from each database's log, and Railway's usage estimates, with hints such as idle services or memory that's climbing. The Markdown status page leaves capacity out, since it's usually committed;
   - `--matrix` is a Markdown status page for agents;
   - `--json` is for scripts.
 
@@ -89,6 +89,7 @@ Exit codes:
 
 - **It only reads.** Every Railway call is a GraphQL query, and every GitHub, Cloudflare and Supabase call is a GET. The `supabase` CLI runs only `list` and `get` commands, never `db advisors --linked`, which creates a login role. Guard tests fail the build if a write appears in the source.
 - **It never reads a secret.** Secret-scanning alerts are counted with `hide_secret=true`, so their values are never read. The Cloudflare and Supabase tokens are read from their files or the environment, never printed, and refused if the file is readable by others.
+- **Slow statements are fingerprinted as they're read.** Every literal value is replaced by `?`, and a Data API call is named by its function. The shapes appear in that run's HTML report only; saved runs keep just a count and the slowest duration.
 - **Request samples keep counts only.** For each web service it reads up to 1,000 recent requests' status, duration and upstream-error flag, and keeps counts and a 95th-percentile duration. It never requests a path, an IP address or a user agent.
 - **Outside-in probes are light:** three requests per custom domain, with no redirects followed.
 - **It never reads secrets.** Variables are read by name only, and the API answer it uses has no value field. Commit messages are dropped.

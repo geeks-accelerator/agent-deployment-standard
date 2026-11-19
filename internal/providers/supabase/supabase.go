@@ -17,9 +17,11 @@ import (
 	"io/fs"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,6 +64,18 @@ type Project struct {
 	Compute       *string  `json:"compute,omitempty"`       // the compute add-on, such as "ci_micro"; "" when none is selected
 	DatabaseBytes *float64 `json:"databaseBytes,omitempty"` // the postgres database's size, from the metrics scrape
 	Metrics       *Metrics `json:"metrics,omitempty"`       // from the metrics scrape
+	// SlowStatements are the last day's logged slow statements, fingerprinted
+	// (every literal replaced by ?), slowest in total first, at most 10. Nil
+	// when the logs weren't read; empty when none were logged.
+	SlowStatements []SlowStatement `json:"slowStatements"`
+}
+
+// SlowStatement is one statement shape from the slow-statement log.
+type SlowStatement struct {
+	Fingerprint string  `json:"fingerprint"`
+	Count       int     `json:"count"`
+	MaxMs       float64 `json:"maxMs"`
+	TotalMs     float64 `json:"totalMs"`
 }
 
 // Metrics are the primary database's readings at the time of the scrape.
@@ -147,7 +161,7 @@ type Source interface {
 
 // Request names one read, with the project it's about.
 type Request struct {
-	Kind string // projects, backups, ssl, network, security, performance, disk, autoscale, readonly, addons, metrics
+	Kind string // projects, backups, ssl, network, security, performance, disk, autoscale, readonly, addons, metrics, slowlog
 	Ref  string
 }
 
@@ -176,7 +190,11 @@ func (a *API) Get(ctx context.Context, r Request) (int, []byte, error) {
 		"addons":      "v1/projects/%s/billing/addons",
 		"metrics":     "v1/projects/%s/analytics/endpoints/metrics",
 	}[r.Kind]
-	if strings.Contains(path, "%s") {
+	switch {
+	case r.Kind == "slowlog":
+		// Not through Sprintf: the encoded query is full of % signs.
+		path = "v1/projects/" + url.PathEscape(r.Ref) + "/analytics/endpoints/logs?" + slowLogQuery(clock())
+	case strings.Contains(path, "%s"):
 		path = fmt.Sprintf(path, r.Ref)
 	}
 	base := a.Base
@@ -502,6 +520,106 @@ func readInfra(ctx context.Context, src Source, p *Project, add func(string, str
 	if b := get("metrics"); b != nil {
 		readMetrics(b, p)
 	}
+	if b := get("slowlog"); b != nil {
+		var l struct {
+			Result []struct {
+				Message string `json:"event_message"`
+			} `json:"result"`
+		}
+		if json.Unmarshal(b, &l) == nil {
+			msgs := make([]string, len(l.Result))
+			for i, r := range l.Result {
+				msgs[i] = r.Message
+			}
+			p.SlowStatements = slowStatements(msgs)
+		}
+	}
+}
+
+// clock is the time slow-log windows end at; tests replace it.
+var clock = time.Now
+
+// slowLogQuery asks the logs endpoint for the last day's slow-statement
+// lines: Postgres's own "duration:" lines, and auto_explain's plans.
+func slowLogQuery(now time.Time) string {
+	const sql = "select event_message from logs where source = 'postgres_logs' and event_message like '%duration:%' order by timestamp desc limit 500"
+	f := "2006-01-02T15:04:05Z" // the endpoint rejects fractional seconds
+	return url.Values{"sql": {sql}, "iso_timestamp_start": {now.Add(-24 * time.Hour).UTC().Format(f)},
+		"iso_timestamp_end": {now.UTC().Format(f)}}.Encode()
+}
+
+var (
+	durationRe = regexp.MustCompile(`duration: ([0-9.]+) ms`)
+	rpcRe      = regexp.MustCompile(`"([^"]+)"\."([^"]+)"\(`) // in a PostgREST wrapper, the first is the function called
+	commentRe  = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	dollarRe   = regexp.MustCompile(`(?s)\$[A-Za-z_]*\$.*?\$[A-Za-z_]*\$`)
+	stringRe   = regexp.MustCompile(`[Ee]?'(?:[^']|'')*'`)
+	numberRe   = regexp.MustCompile(`\b\d+(?:\.\d+)?\b`)
+	listRe     = regexp.MustCompile(`\(\s*\?(?:\s*,\s*\?)+\s*\)`)
+	spaceRe    = regexp.MustCompile(`\s+`)
+)
+
+// slowStatements groups slow-log lines by fingerprint. A line's literal
+// values never leave this function.
+func slowStatements(msgs []string) []SlowStatement {
+	by := map[string]*SlowStatement{}
+	for _, m := range msgs {
+		d := durationRe.FindStringSubmatchIndex(m)
+		if d == nil {
+			continue
+		}
+		ms, err := strconv.ParseFloat(m[d[2]:d[3]], 64)
+		if err != nil {
+			continue
+		}
+		fp := fingerprint(m[d[1]:])
+		s := by[fp]
+		if s == nil {
+			s = &SlowStatement{Fingerprint: fp}
+			by[fp] = s
+		}
+		s.Count++
+		s.TotalMs += ms
+		if ms > s.MaxMs {
+			s.MaxMs = ms
+		}
+	}
+	out := []SlowStatement{}
+	for _, s := range by {
+		out = append(out, *s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].TotalMs > out[j].TotalMs })
+	if len(out) > 10 {
+		out = out[:10]
+	}
+	return out
+}
+
+// fingerprint names a statement without its values. A Data API (PostgREST)
+// call is named by the function it calls; anything else is its text with
+// every literal replaced by ?, cut to 300 characters.
+func fingerprint(s string) string {
+	if i := strings.Index(s, "Query Text:"); i >= 0 { // auto_explain: the query, then its plan
+		s = s[i+len("Query Text:"):]
+		if j := strings.IndexByte(s, '\n'); j >= 0 {
+			s = s[:j]
+		}
+	} else if i := strings.Index(s, ": "); i >= 0 && i < 40 { // "statement: ...", "execute <name>: ..."
+		s = s[i+2:]
+	}
+	if m := rpcRe.FindStringSubmatch(s); m != nil && strings.Contains(s, "pgrst_") {
+		return "Data API call to " + m[1] + "." + m[2]
+	}
+	s = commentRe.ReplaceAllString(s, " ")
+	s = dollarRe.ReplaceAllString(s, "?")
+	s = stringRe.ReplaceAllString(s, "?")
+	s = numberRe.ReplaceAllString(s, "?")
+	s = listRe.ReplaceAllString(s, "(?, ...)")
+	s = strings.TrimSpace(spaceRe.ReplaceAllString(s, " "))
+	if len(s) > 300 {
+		s = s[:300] + "..."
+	}
+	return s
 }
 
 // metricFields maps each kept series to where it goes.

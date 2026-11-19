@@ -122,6 +122,13 @@ type Measurement struct {
 	Value   float64 `json:"value"`
 }
 
+// SlowStatement is one statement shape from a database's slow-statement log.
+type SlowStatement struct {
+	Project, Subject, Fingerprint string
+	Count                         int
+	MaxMs, TotalMs                float64
+}
+
 // Target names what the measurement is about, as Finding.Target does.
 func (m Measurement) Target() string { return target(m.Project, m.Service, m.Subject) }
 
@@ -175,19 +182,23 @@ func (s *Score) add(f Finding) {
 
 // Results is one audit run. It's what --save writes and --history reads.
 type Results struct {
-	Schema       int               `json:"schema"`
-	Tool         string            `json:"tool"`
-	Version      string            `json:"version"`
-	Standard     string            `json:"standard"`
-	TakenAt      time.Time         `json:"takenAt"`
-	Environment  string            `json:"environment"`
-	Providers    []string          `json:"providers"`
-	Fleet        Score             `json:"fleet"`
-	Projects     map[string]Score  `json:"projects"`
-	Findings     []Finding         `json:"findings"`
-	Measurements []Measurement     `json:"measurements"`
-	CantCheck    []Item            `json:"cantCheck"` // test and review items the scorecard can't see
-	Problems     []railway.Problem `json:"problems"`
+	Schema       int              `json:"schema"`
+	Tool         string           `json:"tool"`
+	Version      string           `json:"version"`
+	Standard     string           `json:"standard"`
+	TakenAt      time.Time        `json:"takenAt"`
+	Environment  string           `json:"environment"`
+	Providers    []string         `json:"providers"`
+	Fleet        Score            `json:"fleet"`
+	Projects     map[string]Score `json:"projects"`
+	Findings     []Finding        `json:"findings"`
+	Measurements []Measurement    `json:"measurements"`
+	// SlowStatements are for this run's HTML report only. They're never
+	// written: statement shapes name tables and functions, and saved
+	// history is often committed.
+	SlowStatements []SlowStatement   `json:"-"`
+	CantCheck      []Item            `json:"cantCheck"` // test and review items the scorecard can't see
+	Problems       []railway.Problem `json:"problems"`
 }
 
 // itemText is an item's text, written once per results file.
@@ -371,7 +382,7 @@ func Run(snap *snapshot.Snapshot, v Values, rec Recorded, now time.Time) *Result
 	res := &Results{
 		Schema: SchemaVersion, Tool: "deployment-audit", Version: version.Version, Standard: StandardVersion,
 		TakenAt: snap.TakenAt, Environment: "", Providers: []string{}, Projects: map[string]Score{},
-		Findings: c.findings, Measurements: c.measured, CantCheck: []Item{}, Problems: snap.Problems,
+		Findings: c.findings, Measurements: c.measured, SlowStatements: c.slow, CantCheck: []Item{}, Problems: snap.Problems,
 	}
 	if snap.Railway != nil {
 		res.Environment = snap.Railway.Environment
@@ -439,6 +450,7 @@ type checker struct {
 	repos    map[string]*repo.Repo
 	findings []Finding
 	measured []Measurement
+	slow     []SlowStatement
 	label    map[string]string // project ID -> the name findings use
 }
 

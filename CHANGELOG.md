@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.0 (2026-11-19)
+
+Slow statements. Nothing can newly fail; the standard is unchanged at 0.9.
+
+- **The Supabase provider reads the last day's slow-statement log** (Postgres's `duration:` lines and auto_explain plans, up to 500), one logs query per project, and fingerprints each line as it reads it: every literal becomes `?`, and a Data API call is named by its function. It keeps the 10 slowest shapes in total per project.
+- **The HTML Capacity section** lists the 20 slowest shapes across the fleet, by total time. They're shown in that run's report only and never saved.
+- **Measurements:** each project's slow-statement count and slowest duration for the day.
+- **Guard:** the Supabase package may not name an endpoint that runs SQL against the database.
+
 ## 0.10.0 (2026-11-19)
 
 The HTML report's Capacity section. Nothing can newly fail; the standard is unchanged at 0.9.

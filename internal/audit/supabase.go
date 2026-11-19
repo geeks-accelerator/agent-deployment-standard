@@ -86,6 +86,7 @@ func (c *checker) supabase() {
 		c.recorded("SB-T1", project, "", subject, project+":"+subject, "restore")
 		c.disk(project, subject, p, sb.Source)
 		c.dbHealth(project, subject, p, sb.Source)
+		c.slowLog(project, subject, p)
 		if isLinked {
 			c.colocated(project, subject, p)
 		}
@@ -157,6 +158,22 @@ func (c *checker) disk(project, subject string, p supabase.Project, source strin
 		c.add("SB-D3", project, "", subject, c.headroom(pct),
 			fmt.Sprintf("the database is %.0f MB of the Free plan's 500 MB (%.0f%%)", *p.DatabaseBytes/(1<<20), pct), band(pct))
 	}
+}
+
+// slowLog records the slow-statement log: a count and the slowest as
+// measurements, and the statement shapes for this run's report.
+func (c *checker) slowLog(project, subject string, p supabase.Project) {
+	if p.SlowStatements == nil {
+		return // not read
+	}
+	n, slowest := 0, 0.0
+	for _, s := range p.SlowStatements {
+		n += s.Count
+		slowest = max(slowest, s.MaxMs)
+		c.slow = append(c.slow, SlowStatement{Project: project, Subject: subject, Fingerprint: s.Fingerprint, Count: s.Count, MaxMs: s.MaxMs, TotalMs: s.TotalMs})
+	}
+	c.measure(project, "", subject, "slow_statements_24h", float64(n))
+	c.measure(project, "", subject, "slowest_statement_ms", slowest)
 }
 
 // dbHealth runs SB-D4 and SB-P2 to SB-P4 from the metrics scrape, and

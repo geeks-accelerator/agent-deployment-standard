@@ -2,7 +2,7 @@
 
 This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments, scores them against the standard, saves the results over time, and writes text, JSON, Markdown and HTML reports. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
 
-**Status:** v0.10, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
+**Status:** v0.11, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Layout
 
@@ -53,6 +53,8 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
   - Bump `audit.SchemaVersion` when `Results` changes shape, and keep `history.Load` reading old versions.
   - Numbers that change every run (sizes, usage) go in `Results.Measurements` through `checker.measure`, never in a finding's value. A finding's value holds a band, such as `40 to 50%`.
   - Item text (title, level, fix) is written once per results file, under `items`, and restored on read.
+  - `Results.SlowStatements` is never written (`json:"-"`): statement shapes name tables and functions, and saved history is often committed. Log lines are fingerprinted in the provider, so no literal value reaches the snapshot.
+  - SQL goes to Supabase's logs endpoint only. A guard test fails if the Supabase package names an endpoint that runs SQL against the database.
 - **Scrub everything.** No real project, service, domain, org, workspace or person's name appears in this repo: not in code, docs, fixtures, tests or commit messages. Evidence is anonymous aggregates; fixtures are synthetic (`example-org/alpha`).
 - **Every restriction names the harm it prevents.**
 - **Writing:** plain, direct sentences. No em dashes.

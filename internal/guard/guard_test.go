@@ -179,6 +179,11 @@ func TestGitHubOnlyGets(t *testing.T) {
 		if strings.Contains(f, "supabase") && regexp.MustCompile(`"(update|delete|create|push|reset|link|advisors|login)"`).Match(b) {
 			t.Errorf("%s names a Supabase CLI subcommand that writes (or db advisors, which creates a login role)", f)
 		}
+		// SQL goes to the logs endpoint only, never to the database: the
+		// database/query endpoint runs SQL with access to every row.
+		if strings.Contains(f, "supabase") && regexp.MustCompile(`database/query|/sql\b|database/migrations`).Match(b) {
+			t.Errorf("%s names an endpoint that runs SQL against the database", f)
+		}
 		if strings.Contains(string(b), "secret-scanning/alerts") && !strings.Contains(string(b), "hide_secret=true") {
 			t.Errorf("%s reads secret-scanning alerts without hide_secret=true", f)
 		}
