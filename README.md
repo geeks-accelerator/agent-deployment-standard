@@ -19,7 +19,11 @@ For Cloudflare, create a **read-only** API token:
 
 Save it to `~/.config/deployment-audit/cloudflare-token` and `chmod 600` the file, or set `CLOUDFLARE_API_TOKEN`. Without a token, each custom domain is still probed from outside: HTTPS redirect, HSTS, TLS 1.1, and whether it's proxied.
 
-For Supabase, it runs the `supabase` CLI's read-only commands under your existing login: projects, backups, SSL enforcement and network restrictions. To read the Security and Performance Advisors too, save a personal access token to `~/.config/deployment-audit/supabase-token` (`chmod 600`) or set `SUPABASE_ACCESS_TOKEN`. Supabase's tokens can't be scoped, so the scorecard only ever sends GET requests with it.
+For Supabase, it runs the `supabase` CLI's read-only commands under your existing login: projects, backups, SSL enforcement and network restrictions. To read the Security and Performance Advisors too, create a scoped access token:
+- **Resource access:** Organization, with the organizations to audit.
+- **Permissions:** preset "No access", then Read on Projects (account-wide), Project Settings, Advisors, Backups, Network Restrictions and SSL Enforcement. Nothing that reads API keys, secrets or data.
+
+Save it to `~/.config/deployment-audit/supabase-token` (`chmod 600`) or set `SUPABASE_ACCESS_TOKEN`. The scorecard only ever sends GET requests with it.
 
 ```
 Agent Deployment Standard 0.1: production, [n] projects, [n] services  (deployment-audit v0.1.0, [time])
