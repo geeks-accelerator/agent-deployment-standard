@@ -197,7 +197,7 @@ func (c *checker) colocated(project, subject string, p supabase.Project) {
 	}
 }
 
-// squash keeps a name's letters and digits, so "exampleorg-ai" matches "example-org-ai".
+// squash keeps a name's letters and digits, so "examplestore-ai" matches "example-store-ai".
 func squash(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
