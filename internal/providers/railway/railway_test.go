@@ -41,6 +41,11 @@ func (f *fake) Query(_ context.Context, q string, vars map[string]any) (*Respons
 			return &Response{Data: json.RawMessage(`{"tcpProxies":[{"domain":"proxy.example","proxyPort":12345,"applicationPort":5432}]}`)}, nil
 		}
 		return &Response{Data: json.RawMessage(`{"tcpProxies":[]}`)}, nil
+	case qTriggers:
+		if vars["service"] == "svc-web" {
+			return &Response{Data: json.RawMessage(`{"deploymentTriggers":{"edges":[{"node":{"repository":"example-org/alpha","branch":"main","checkSuites":true,"provider":"github"}}]}}`)}, nil
+		}
+		return &Response{Data: json.RawMessage(`{"deploymentTriggers":{"edges":[]}}`)}, nil
 	case qBackupSchedules:
 		return &Response{Data: json.RawMessage(`{"volumeInstanceBackupScheduleList":[]}`)}, nil
 	}
@@ -98,6 +103,9 @@ func TestCollect(t *testing.T) {
 	}
 	if d := web.LatestDeployment; d == nil || d.Branch != "main" || strings.Join(d.Regions, ",") != "us-west2" {
 		t.Errorf("latest deployment: %+v", d)
+	}
+	if web.Trigger == nil || web.Trigger.Branch != "main" || !web.Trigger.CheckSuites {
+		t.Errorf("trigger = %+v", web.Trigger)
 	}
 	if web.VariablesUpdatedAt == nil || web.VariablesUpdatedAt.Day() != 5 {
 		t.Errorf("variables updated at = %v", web.VariablesUpdatedAt)

@@ -13,11 +13,13 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/audit"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/history"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/github"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/railway"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/repo"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/report"
@@ -35,6 +37,7 @@ Usage:
   deployment-audit --version | --help
 
 Read options:
+  --providers LIST      providers to read (default "railway,github")
   --workspace NAME      one Railway workspace (name or ID); default: all
   --project NAME        one Railway project (name or ID); default: all
   --env NAME            environment to read (default "production")
@@ -57,13 +60,15 @@ Audit options:
 
 Exit codes: 0 no required failures, 1 a required item failed, 2 couldn't run.
 
-Railway access: the railway CLI's login, or RAILWAY_API_TOKEN (an account or
-workspace token) when set. Everything is read-only; variable values are never read.
+Access: Railway through the railway CLI's login, or RAILWAY_API_TOKEN; GitHub
+through the gh CLI's login, or GITHUB_TOKEN. Everything is read-only: GraphQL
+queries and REST GETs only. Variable values and secrets are never read.
 `
 
-// newTransport and now are replaced in tests.
+// newTransport, newGitHub and now are replaced in tests.
 var (
 	newTransport = railway.FromEnv
+	newGitHub    = github.FromEnv
 	now          = time.Now
 )
 
@@ -100,13 +105,15 @@ func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
 // readFlags are the options shared by --snapshot and the audit.
 type readFlags struct {
-	opts    railway.Options
-	repos   multi
-	under   string
-	offline string
+	providers string
+	opts      railway.Options
+	repos     multi
+	under     string
+	offline   string
 }
 
 func (r *readFlags) register(fs *flag.FlagSet) {
+	fs.StringVar(&r.providers, "providers", "railway,github", "")
 	fs.StringVar(&r.opts.Workspace, "workspace", "", "")
 	fs.StringVar(&r.opts.Project, "project", "", "")
 	fs.StringVar(&r.opts.Environment, "env", "production", "")
@@ -163,6 +170,14 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 		}
 		return &s, 0
 	}
+	for _, p := range strings.Split(r.providers, ",") {
+		if p = strings.TrimSpace(p); p != "railway" && p != "github" && p != "" {
+			return nil, fail(stderr, "--providers: unknown provider %q (railway, github)", p)
+		}
+	}
+	if !strings.Contains(","+r.providers+",", ",railway,") {
+		return nil, fail(stderr, "--providers must include railway: GitHub items are scored for the repos Railway deploys from")
+	}
 	if r.opts.Concurrency < 1 || r.opts.Concurrency > 32 {
 		return nil, fail(stderr, "--concurrency must be between 1 and 32")
 	}
@@ -195,7 +210,25 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 		}
 		return nil, fail(stderr, "railway: %v", err)
 	}
-	return snapshot.Build(fleet, scanned, problems, now()), 0
+	snap := snapshot.Build(fleet, scanned, problems, now())
+	if strings.Contains(","+r.providers+",", ",github,") {
+		var explicit []string
+		for _, p := range r.repos {
+			for _, sr := range scanned {
+				if abs, _ := filepathAbs(p); abs == sr.Path && sr.Remote != "" {
+					explicit = append(explicit, sr.Remote)
+				}
+			}
+		}
+		gh, ghProblems, err := github.Collect(ctx, newGitHub(), github.TargetsFrom(fleet, explicit), r.opts.Concurrency)
+		if err != nil {
+			snap.Problems = append(snap.Problems, railway.Problem{Provider: "github", Scope: "github", Message: "not read: " + err.Error()})
+		} else {
+			snap.GitHub = gh
+			snap.Problems = append(snap.Problems, ghProblems...)
+		}
+	}
+	return snap, 0
 }
 
 func runSnapshot(args []string, stdout, stderr io.Writer) int {
@@ -383,3 +416,5 @@ func runRules(stdout io.Writer) int {
 	}
 	return 0
 }
+
+func filepathAbs(p string) (string, error) { return filepath.Abs(p) }

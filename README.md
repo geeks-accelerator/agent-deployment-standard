@@ -2,7 +2,7 @@
 
 **A deployment standard your coding agents follow: Railway, GitHub, Cloudflare and Supabase.** It comes with a read-only scorecard, `deployment-audit`, that checks your live deployments against it, tracks findings over time, and writes a report you can open in a browser.
 
-> **Status: pre-release (v0.1).** Railway is scored. GitHub, Cloudflare and Supabase are drafts in [STANDARD.md](STANDARD.md), and ship one per major version.
+> **Status: pre-release (v0.3).** Railway and GitHub are scored. Cloudflare and Supabase are drafts in [STANDARD.md](STANDARD.md).
 
 ## Quick start
 
@@ -11,7 +11,7 @@ go install github.com/geeks-accelerator/agent-deployment-standard/cmd/deployment
 deployment-audit --repos-under ~/projects
 ```
 
-It needs Go 1.26 or later to build, has no dependencies, and reads with your existing `railway` login, or with `RAILWAY_API_TOKEN` when it's set.
+It needs Go 1.26 or later to build and has no dependencies. It reads Railway with your existing `railway` login (or `RAILWAY_API_TOKEN`), and GitHub with your `gh` login (or `GITHUB_TOKEN`).
 
 ```
 Agent Deployment Standard 0.1: production, [n] projects, [n] services  (deployment-audit v0.1.0, [time])
@@ -53,6 +53,7 @@ deployment-audit --rules                                 every item, level and h
 
 | Option | What it does |
 |---|---|
+| `--providers` | `railway,github` (the default), or `railway` alone |
 | `--workspace`, `--project` | narrow the read to one Railway workspace or project |
 | `--env NAME` | the environment to score (default `production`) |
 | `--repo PATH`, `--repos-under DIR` | read local clones for config files and the pointer stub |
@@ -71,7 +72,8 @@ Exit codes:
 
 ## Safe to run
 
-- **It only reads.** Every Railway call is a GraphQL query. A guard test fails the build if a write appears in the source.
+- **It only reads.** Every Railway call is a GraphQL query, and every GitHub call is a GET. Guard tests fail the build if a write appears in the source.
+- **It never reads a secret.** Secret-scanning alerts are counted with `hide_secret=true`, so their values are never read.
 - **It never reads secrets.** Variables are read by name only, and the API answer it uses has no value field. Commit messages are dropped.
 - **It uses your existing login.** It never handles or reads the `railway` CLI's token file.
 - **Responses are size-capped,** and the HTML report loads nothing from the network.

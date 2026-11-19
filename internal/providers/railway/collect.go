@@ -293,6 +293,31 @@ func (c *collector) project(ctx context.Context, p *Project) {
 		} else {
 			s.TCPProxies = tp.TCPProxies
 		}
+		var tr struct {
+			DeploymentTriggers struct {
+				Edges []struct {
+					Node struct {
+						Repository  string `json:"repository"`
+						Branch      string `json:"branch"`
+						CheckSuites bool   `json:"checkSuites"`
+						Provider    string `json:"provider"`
+					} `json:"node"`
+				} `json:"edges"`
+			} `json:"deploymentTriggers"`
+		}
+		if s.SourceRepo != "" {
+			tvars := map[string]any{"project": p.ID, "env": env.ID, "service": s.ServiceID}
+			if err := c.query(ctx, p.Name+"/"+s.Name, qTriggers, tvars, &tr); err != nil {
+				c.problem(p.Name+"/"+s.Name, "deploy trigger: "+err.Error())
+			} else {
+				for _, e := range tr.DeploymentTriggers.Edges {
+					if e.Node.Provider == "github" || e.Node.Provider == "" {
+						s.Trigger = &Trigger{Repository: e.Node.Repository, Branch: e.Node.Branch, CheckSuites: e.Node.CheckSuites}
+						break
+					}
+				}
+			}
+		}
 		out.Services = append(out.Services, s)
 	}
 	sort.Slice(out.Services, func(i, j int) bool { return out.Services[i].Name < out.Services[j].Name })

@@ -2,7 +2,7 @@
 
 **What it is:** a common standard for how coding agents set up and run deployments on Railway, GitHub, Cloudflare and Supabase. It's built from one fleet's measured configuration and failures, checked against the providers' own documentation (§13), and scored by `deployment-audit`.
 **Scorecard:** `deployment-audit` (see the [README](README.md))
-**Version:** 0.2 (draft). Railway is scored; GitHub, Cloudflare and Supabase are drafts.
+**Version:** 0.3 (draft). Railway and GitHub are scored; Cloudflare and Supabase are drafts.
 **Last verified:** 2026-11-19
 
 > **Start here**
@@ -44,6 +44,11 @@ Measured on 2026-11-18 across one fleet of 28 Railway projects, 45 production se
 - **Volumes without backups.** 8 of 9 Railway volumes had no backup schedule, including a database's (RW-V2).
 - **Every push built.** 27 of 37 repo-backed services had no watch patterns. They ran 1,455 builds in 30 days, docs-only pushes included. Where watch patterns were set, about 44% of pushes were skipped (RW-B3).
 - **CI ran on every push.** 3,112 workflow runs in 30 days, 1,800 of them from pushes. 17 push-triggered workflows had no path filter, and 24 had no `cancel-in-progress`. Agents that push after every change multiply both (GH-C1, GH-C2).
+- **Dependabot was off on half the repos.** Of 31 repos that deploy:
+  - Dependabot alerts were off on 15 (GH-D1);
+  - security updates were off on 18 (GH-D2);
+  - 18 had no `dependabot.yml`, or one that missed an ecosystem or Actions (GH-D3).
+- **Most orgs were on GitHub's free plan,** where private repos get no branch protection and no secret scanning. Those items report "not available on this plan" rather than failing (GH-B1, GH-S1).
 - **Health checks and timeouts were inconsistent.** Some services had no health check, and others pointed it at the homepage. Timeouts were set anywhere from 30 s to 300 s, while every measured service was healthy within 2.3 s (RW-H1, RW-H3).
 - **Retries that run out.** Services restarted `ON_FAILURE` with 3 retries. In one, three transient errors left a worker permanently dead (RW-R3).
 - **npm swallowed shutdown signals.** A service started with `npm run start` lost in-flight requests on every deploy, because npm doesn't pass SIGTERM on to the app (RW-R1, RW-R2).
@@ -77,6 +82,7 @@ The scorecard sorts every service into a kind:
 - RW-F1 and RW-F2 apply to projects.
 - RW-C1, RW-C3, RW-B4, RW-B5, RW-I2 and RW-F3 need the project's repo, passed with `--repo` or found with `--repos-under`.
 - RW-M1 applies to services with a database.
+- GitHub items (§5) apply to every repo a Railway service deploys from. X-7 to X-12 apply to each service built from a repo.
 - RW-N1 applies to the services a fleet marks critical.
 
 ## 4. Railway
@@ -247,31 +253,78 @@ The scorecard sorts every service into a kind:
 
 **RW-T1 A rollback has been done.** Next level, every web service. Checked by recorded result.
 
-## 5. GitHub (draft, scored in v2)
+## 5. GitHub
 
-Planned items:
+These items apply to every repo a Railway service deploys from, plus any repo passed with `--repo`. Org items apply once per org. On GitHub's free plan, private repos can't use branch protection, rulesets, secret scanning or push protection. Those items report **not checked: not available on this plan** rather than failing, and stay listed so the cost of upgrading is visible.
 
-- **Dependabot:**
-  - alerts on (GH-D1);
-  - security updates on (GH-D2);
-  - `dependabot.yml` covering every ecosystem and `github-actions` (GH-D3);
-  - no critical alert open longer than 7 days, and no high alert longer than 30 (GH-D4).
-- **Org:** 2FA required (GH-O1); Dependabot on for new repos (GH-O2).
-- **Secret and code scanning:** secret scanning and push protection, where the plan supports them (GH-S1 to GH-S3); CodeQL on public repos (GH-S4).
-- **Deploy branch protection,** where the plan supports it (GH-B1, GH-B2).
-- **Actions:**
-  - workflow `permissions:` declared, with a read-only default token (GH-A1);
-  - first-party actions pinned at least to a major version, third-party actions to a full SHA (GH-A2);
-  - `id-token: write` only on release jobs (GH-A3).
-- **CI cost:**
-  - push workflows skip docs (GH-C1);
-  - `cancel-in-progress` (GH-C2);
-  - `timeout-minutes` (GH-C3);
-  - heavy suites off the push path (GH-C4);
-  - schedules at most daily (GH-C5);
-  - Linux runners (GH-C6).
+### Dependabot
 
-On GitHub's free plan, private repos can't use branch protection, rulesets, secret scanning or CodeQL. Those items will report "not available on this plan" rather than fail.
+**GH-D1 Dependabot alerts are on.** Required, repos that deploy. *Why: without alerts, a known vulnerability in a dependency goes unreported.* **Done when** the repo's Dependabot alerts are on.
+
+**GH-D2 Dependabot security updates are on.** Required, repos that deploy. *Why: an alert nobody turns into a fix is just a list; security updates open the fix as a pull request.*
+
+**GH-D3 `dependabot.yml` covers every ecosystem and Actions.** Required, repos that deploy. *Why: GitHub Actions are code that runs with your token, and they drift unseen without an entry.*
+- Add one entry per ecosystem the repo uses (npm, gomod, pip, docker), plus `github-actions`.
+- Add `.railway` (npm) when the repo has `.railway/railway.ts`. A missing `.railway` entry warns.
+
+**GH-D4 No critical alert is open more than 7 days, and no high alert more than 30.** Required, repos that deploy. *Why: an alert's risk grows with the time it's public.* A fleet can change the windows in its values.
+
+### Org
+
+**GH-O1 The org requires 2FA.** Required, orgs. *Why: one member's stolen password can push to production.* It's available on every plan. Reading the setting needs an org owner; otherwise it's "not checked".
+
+**GH-O2 New repos get Dependabot by default.** Recommended, orgs. *Why: a new repo should start protected, not wait for someone to remember.*
+
+### Secret and code scanning
+
+**GH-S1 Secret scanning is on.** Required, repos whose plan offers it (public repos, or a paid plan with secret protection).
+
+**GH-S2 Push protection is on.** Required, the same repos. *Why: it blocks a secret before it lands, instead of reporting it after.*
+
+**GH-S3 No open secret-scanning alerts.** Required, the same repos. *Why: an open alert is a leaked secret that still works.* Rotate the secret first, then close the alert. The scorecard counts alerts with `hide_secret=true`, so it never reads a secret.
+
+**GH-S4 CodeQL on public repos.** Recommended, public repos, where it's free.
+
+### Deploy branch
+
+**GH-B1 The deploy branch blocks force pushes and deletion.** Required, the branches Railway deploys from, where the plan offers protection. *Why: a force push to the deploy branch rewrites production.* A ruleset or classic branch protection both count.
+
+**GH-B2 The deploy branch requires status checks.** Recommended, deploy branches in repos with CI, where the plan offers protection. *Why: it's what makes Railway's "wait for CI" mean something (X-7).*
+
+### Actions
+
+**GH-A1 Workflows declare permissions, and the default token is read-only.** Required, repos with workflows. *Why: a write-capable default token gives every workflow, and every action it runs, push access.*
+
+**GH-A2 Actions are pinned.** Recommended, repos with workflows.
+- First-party actions (`actions/*`, `github/*`) are pinned at least to a major tag.
+- Third-party actions are pinned to a full commit SHA, because a tag can be moved to new code.
+- Dependabot (GH-D3) keeps both current.
+
+**GH-A3 `id-token: write` only in release workflows.** Recommended. Checked by score and review. *Why: an OIDC token can publish packages; only the job that publishes needs one.*
+
+### CI cost
+
+Measured in one fleet: 3,112 runs in 30 days, most of them from pushes, and two orgs at or over the free plan's minutes. Every item here names the waste it stops.
+
+**GH-C1 Push workflows are limited to the deploy branch and skip docs.** Required, repos with push-triggered workflows. *Why: a docs-only push otherwise runs the full CI, and agents push docs often.*
+- Use `paths-ignore: ["docs/**", "**/*.md"]` (or `paths:` listing the code), matching Railway's watch patterns (RW-B3).
+
+**GH-C2 Push workflows cancel superseded runs.** Required, repos with push-triggered workflows. *Why: ten quick pushes otherwise mean ten full runs instead of one.*
+- But a cancelled run with Railway waiting for CI can strand a change (§10). X-12 catches that.
+
+**GH-C3 Every job has a timeout.** Recommended. *Why: a hung step runs to GitHub's six-hour limit. One install step billed 46 minutes.* Add timeouts on network-install steps too.
+
+**GH-C4 Heavy suites run off the push path.** Recommended. Checked by review. End-to-end tests, full matrices, link checks and audits run on pull requests, on a schedule or by hand.
+
+**GH-C5 Schedules run at most daily.** Recommended. *Why: an hourly job is 720 runs a month.* A job that must run more often is declined with the reason.
+
+**GH-C6 Linux runners only.** Recommended. *Why: Windows minutes cost 2x, and macOS 10x.*
+
+### Public repos
+
+**GH-P1 Public repos have SECURITY.md and a license.** Required, public repos.
+
+**GH-P2 Visibility matches intent.** Required, when a fleet lists its public repos in its values. *Why: a repo made public by accident publishes its history.*
 
 ## 6. Cloudflare (draft, scored in v3)
 
@@ -303,11 +356,31 @@ Planned:
 **X-6 No secret-looking variable reaches a client build.** Required, every service. *Why: a variable with a public prefix (`NEXT_PUBLIC_`, `VITE_`, `PUBLIC_`, `EXPO_PUBLIC_`) is compiled into code anyone can download.*
 - The scorecard checks variable **names** only: a public prefix together with `SERVICE_ROLE`, `SECRET`, `PRIVATE` or `PASSWORD`.
 
+**X-7 Railway's CI wait is backed by required checks.** Recommended, services that wait for CI (`checkSuites`). *Why: if GitHub doesn't require the checks, waiting buys little. It still couples deploys to CI, so a cancelled or failed run, or exhausted Actions minutes, holds every deploy.* Require the checks (GH-B2), or stop waiting and gate in the build.
+
+**X-8 The source repo and deploy branch exist, unarchived.** Required, services built from a repo. *Why: a service deploying from a missing, archived or renamed source can't ship a fix.*
+
+**X-9 Railway deploys the repo's default branch.** Recommended, services built from a repo. *Why: the default branch is where reviewed changes land; a production service following another branch ships around review.*
+
+**X-12 The live commit includes every watched change.** Required, services built from a repo. *Why: in three projects a change silently never reached production:*
+- cancelled CI with Railway waiting for it;
+- a lost GitHub link;
+- a Railway incident.
+
+RW-L1 doesn't catch any of them, because nothing failed.
+- The scorecard compares the live deployment's commit with the branch head through GitHub, and fails only when a newer commit changed a file the service's watch patterns cover.
+- With no patterns, a service with a root directory watches that directory; any other service watches every file.
+- Deployments that aren't live yet are left to RW-L1 to RW-L3.
+
 Planned:
 
-- **v2:** the live deployment's commit includes the latest change to the service's watched paths (X-12: catches changes stranded by cancelled CI, lost GitHub links and platform incidents); the branch Railway waits on has required checks (X-7); every service's source repo exists and isn't archived (X-8); Railway's production branch is the one GitHub protects (X-9).
-- **v3:** every Railway custom domain is proxied in Cloudflare on a Full (strict) zone (X-1); no Cloudflare record points at a Railway target that's gone (X-2); Cloudflare doesn't cache the health check path (X-3); custom domains are proxied consistently (X-10); origin certificates are valid (X-11).
-- **v4:** Railway and Supabase run in the same region (X-4); services reach Postgres through the pooler (X-5).
+- **v3 (Cloudflare):**
+  - every Railway custom domain is proxied in Cloudflare on a Full (strict) zone (X-1);
+  - no Cloudflare record points at a Railway target that's gone (X-2);
+  - Cloudflare doesn't cache the health check path (X-3);
+  - custom domains are proxied consistently (X-10);
+  - origin certificates are valid (X-11).
+- **v4 (Supabase):** Railway and Supabase run in the same region (X-4); services reach Postgres through the pooler (X-5).
 
 ## 9. Considered and left out
 
@@ -337,6 +410,9 @@ Planned:
 - **A project has one build slot,** so a QUEUED deploy can be waiting its turn, not failing.
 - **Agents reading variables** use `railway variables --json` for names, never `--kv`, which prints values into transcripts.
 - **Before chasing deploy symptoms,** check status.railway.com for an incident.
+- **With no watch patterns, a service with a root directory deploys only when that directory changes.** Measured: a README-only commit wasn't deployed to a service rooted at `/site`.
+- **Private repos on GitHub Free** can't have branch protection, rulesets or secret scanning. Org settings (2FA, new-repo defaults) need an org owner's login to read.
+- **GitHub Actions minutes running out** fails CI, and with `checkSuites` that stops every deploy.
 
 ## 11. Adopting the standard in a repo
 
@@ -423,7 +499,34 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 | RW-F3 | The repo carries the pointer stub, pinned | Rec | repos | score |
 | RW-N1 | Critical services run more than one replica | N | critical services | score |
 | RW-T1 | A rollback has been done | N | web | recorded |
+| GH-D1 | Dependabot alerts are on | R | repos that deploy | score |
+| GH-D2 | Dependabot security updates are on | R | repos that deploy | score |
+| GH-D3 | dependabot.yml covers every ecosystem and Actions | R | repos that deploy | score |
+| GH-D4 | No critical alert open over 7 days, no high over 30 | R | repos that deploy | score |
+| GH-O1 | The org requires 2FA | R | orgs | score |
+| GH-O2 | New repos get Dependabot by default | Rec | orgs | score |
+| GH-S1 | Secret scanning is on | R | repos whose plan offers it | score |
+| GH-S2 | Push protection is on | R | repos whose plan offers it | score |
+| GH-S3 | No open secret-scanning alerts | R | repos whose plan offers it | score |
+| GH-S4 | CodeQL on public repos | Rec | public repos | score |
+| GH-B1 | The deploy branch blocks force pushes and deletion | R | deploy branches, where the plan offers protection | score |
+| GH-B2 | The deploy branch requires status checks | Rec | deploy branches with CI, where the plan offers protection | score |
+| GH-A1 | Workflows declare permissions; the default token is read-only | R | repos with workflows | score |
+| GH-A2 | Actions are pinned | Rec | repos with workflows | score |
+| GH-A3 | id-token: write only in release workflows | Rec | repos with workflows | score, review |
+| GH-C1 | Push workflows are branch-limited and skip docs | R | repos with push workflows | score |
+| GH-C2 | Push workflows cancel superseded runs | R | repos with push workflows | score |
+| GH-C3 | Every job has a timeout | Rec | repos with workflows | score |
+| GH-C4 | Heavy suites run off the push path | Rec | repos with workflows | review |
+| GH-C5 | Schedules run at most daily | Rec | repos with scheduled workflows | score |
+| GH-C6 | Linux runners only | Rec | repos with workflows | score |
+| GH-P1 | Public repos have SECURITY.md and a license | R | public repos | score |
+| GH-P2 | Visibility matches intent | R | repos, when the fleet lists its public repos | score |
 | X-6 | No secret-looking variable reaches a client build | R | every service | score |
+| X-7 | Railway's CI wait is backed by required checks | Rec | services that wait for CI | score |
+| X-8 | The source repo and deploy branch exist, unarchived | R | services built from a repo | score |
+| X-9 | Railway deploys the repo's default branch | Rec | services built from a repo | score |
+| X-12 | The live commit includes every watched change | R | services built from a repo | score |
 
 ## 14. Specs and sources
 
@@ -431,4 +534,6 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 - Railway, Infrastructure as Code and `railway config` (plan, apply, migrate, cutover). https://docs.railway.com/infrastructure-as-code (read 2026-11-18)
 - Railway public GraphQL API: `ServiceInstance`, `Deployment.meta.serviceManifest`, `tcpProxies`, `volumeInstanceBackupScheduleList`, `Environment.variables` (names only), read through `railway api describe`. (read 2026-11-18)
 - Railway deployment records (`deployments` query): `meta.approvalReason` (`EXTERNAL_CONTRIBUTOR`), and SKIPPED deployments under leading-slash and `/**` watch patterns, read through `railway api`. (read 2026-11-19)
+- GitHub REST API: `vulnerability-alerts`, `automated-security-fixes`, `dependabot/alerts`, `secret-scanning/alerts` (`hide_secret=true`), `code-scanning/default-setup`, `rules/branches`, branch protection, `actions/permissions/workflow`, `compare`, and the org endpoints, read through `gh api` with GET only. (read 2026-11-19)
+- Railway `deploymentTriggers` (`checkSuites`, branch, repository), read through `railway api`. (read 2026-11-19)
 - GitHub, plan features for private repositories (branch protection, rulesets, secret scanning, code scanning), read through the REST API's answers for free and Team orgs. (read 2026-11-18)

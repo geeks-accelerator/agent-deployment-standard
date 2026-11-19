@@ -193,7 +193,10 @@ type Values struct {
 	ApprovalGraceMinutes int              `json:"approvalGraceMinutes"`
 	StuckMinutes         int              `json:"stuckMinutes"`
 	DrillDays            int              `json:"drillDays"`
-	Critical             []string         `json:"critical,omitempty"` // "project/service"
+	AlertCriticalDays    int              `json:"alertCriticalDays"`
+	AlertHighDays        int              `json:"alertHighDays"`
+	PublicRepos          []string         `json:"publicRepos,omitempty"` // "owner/name"; when set, GH-P2 checks visibility against it
+	Critical             []string         `json:"critical,omitempty"`    // "project/service"
 	Declines             []CentralDecline `json:"declines,omitempty"`
 }
 
@@ -211,7 +214,7 @@ func DefaultValues() Values {
 	return Values{
 		HealthTimeoutMin: 10, HealthTimeoutMax: 120, DrainingMin: 30, RestartRetriesMin: 10,
 		AllowedBranches: []string{"main", "master"}, StaleDays: 180, ApprovalGraceMinutes: 60,
-		StuckMinutes: 30, DrillDays: 365,
+		StuckMinutes: 30, DrillDays: 365, AlertCriticalDays: 7, AlertHighDays: 30,
 	}
 }
 
@@ -272,6 +275,7 @@ func Run(snap *snapshot.Snapshot, v Values, rec Recorded, now time.Time) *Result
 		c.repos[snap.Repos[i].Path] = &snap.Repos[i]
 	}
 	c.railway()
+	c.github()
 	c.applyDeclines()
 
 	res := &Results{
@@ -282,6 +286,9 @@ func Run(snap *snapshot.Snapshot, v Values, rec Recorded, now time.Time) *Result
 	if snap.Railway != nil {
 		res.Environment = snap.Railway.Environment
 		res.Providers = append(res.Providers, "railway")
+	}
+	if snap.GitHub != nil {
+		res.Providers = append(res.Providers, "github")
 	}
 	sort.SliceStable(res.Findings, func(i, j int) bool {
 		a, b := res.Findings[i], res.Findings[j]

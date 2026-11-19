@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/classify"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/github"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/railway"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/repo"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/version"
@@ -20,6 +21,7 @@ type Snapshot struct {
 	Version  string            `json:"version"`
 	TakenAt  time.Time         `json:"takenAt"`
 	Railway  *railway.Fleet    `json:"railway,omitempty"`
+	GitHub   *github.Fleet     `json:"github,omitempty"`
 	Repos    []repo.Repo       `json:"repos"`
 	Links    []Link            `json:"links"`
 	Problems []railway.Problem `json:"problems"`

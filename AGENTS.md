@@ -2,7 +2,7 @@
 
 This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments, scores them against the standard, saves the results over time, and writes text, JSON, Markdown and HTML reports. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
 
-**Status:** v0.1, pre-release and private. Railway is scored. GitHub (v2), Cloudflare (v3) and Supabase (v4) are drafts in STANDARD.md.
+**Status:** v0.3, pre-release and private. Railway and GitHub are scored. Cloudflare and Supabase are drafts in STANDARD.md.
 
 ## Layout
 
@@ -12,12 +12,15 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
   - `transport.go`: the one request path, either `railway api` with the CLI login, or HTTP with `RAILWAY_API_TOKEN`. Responses are size-capped.
   - `queries.go`: every query. Each one reads; none writes.
   - `collect.go`: builds the `Fleet`. The deploy manifest wins over service settings. Anything unreadable becomes a `Problem`.
+- `internal/providers/github/`: GitHub's REST API.
+  - Reads through `gh api --include` or `GITHUB_TOKEN`, with GET only (a guard test checks this).
+  - Reads repo security settings, alert counts (secret alerts with `hide_secret=true`), branch protection, Actions token permissions, org settings, and the compare between each live commit and its branch head.
 - `internal/repo/`: reads a local clone: Railway config files and IaC variable ownership, the pointer stub and its declines, the GitHub remote. `Discover` powers `--repos-under`.
 - `internal/classify/`: service kinds (STANDARD.md §3).
 - `internal/snapshot/`: joins providers and links each service to its clone.
 - `internal/audit/`:
   - `items.go`: the checklist in code;
-  - `railway.go`: the checks;
+  - `railway.go`: the Railway checks, and `github.go`: the GitHub checks and X-7, X-8, X-9 and X-12;
   - `audit.go`: findings, scores, declines, fleet values and recorded drills.
 - `internal/history/`: results files (`--save`, skip-if-unchanged), timelines and `Compare`.
 - `internal/report/`: text, Markdown matrix, and the HTML report (`report.html.tmpl`, embedded).
@@ -28,7 +31,7 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
 
 - **No dependencies.** Go 1.26 or later, standard library only: `go.mod` has no `require`, and there is no `go.sum`. Dev tools such as `govulncheck` run pinned in CI, never as module dependencies.
 - **Read-only.**
-  - GraphQL queries only; a guard test fails on a write operation in the source.
+  - GraphQL queries only. REST is GET only. Guard tests fail on a write operation in the source.
   - Variables are read by name only. Commit messages never reach the snapshot.
   - Never run a provider command that writes. For example, `supabase db advisors --linked` creates a login role, so it's out.
 - **Least access.** Use the provider's CLI login or a read-only token. Never read a CLI's token files.

@@ -85,6 +85,29 @@ jobs:
 
 Keep the CI `paths-ignore` and the Railway watch patterns in step, so neither runs for a change the other ignores.
 
+## GH-D3: a `dependabot.yml` that covers the repo
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm          # .railway/railway.ts's one dependency
+    directory: /.railway
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker       # pinned FROM lines (RW-I2)
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+```
+
 ## RW-V2: a volume backup schedule
 
 In the Railway dashboard: the service, then **Volumes**, then **Backups**, then add a daily schedule. Then restore once into a scratch service and record the date (RW-V3).

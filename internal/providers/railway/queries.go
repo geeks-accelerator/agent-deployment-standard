@@ -27,3 +27,7 @@ const qProject = `query($id: String!) { project(id: $id) { id name
 const qTCPProxies = `query($env: String!, $service: String!) { tcpProxies(environmentId: $env, serviceId: $service) { domain proxyPort applicationPort } }`
 
 const qBackupSchedules = `query($id: String!) { volumeInstanceBackupScheduleList(volumeInstanceId: $id) { kind cron retentionSeconds } }`
+
+const qTriggers = `query($project: String!, $env: String!, $service: String!) {
+  deploymentTriggers(projectId: $project, environmentId: $env, serviceId: $service) {
+    edges { node { repository branch checkSuites provider } } } }`

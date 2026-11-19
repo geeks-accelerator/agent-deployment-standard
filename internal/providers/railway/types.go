@@ -79,8 +79,19 @@ type ServiceInstance struct {
 	// Railway captures variables per deployment, so a later change waits for a redeploy.
 	VariablesUpdatedAt *time.Time `json:"variablesUpdatedAt,omitempty"`
 
+	// Trigger is the GitHub deploy trigger: which repo and branch deploy,
+	// and whether Railway waits for the commit's CI checks (checkSuites).
+	Trigger *Trigger `json:"trigger,omitempty"`
+
 	ActiveDeployments int         `json:"activeDeployments"`
 	LatestDeployment  *Deployment `json:"latestDeployment,omitempty"`
+}
+
+// Trigger is a service's deploy trigger.
+type Trigger struct {
+	Repository  string `json:"repository"`
+	Branch      string `json:"branch"`
+	CheckSuites bool   `json:"checkSuites"`
 }
 
 // CustomDomain is a custom domain and its verification state on Railway.

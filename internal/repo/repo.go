@@ -30,6 +30,11 @@ type Repo struct {
 	BaseImages   []VersionPin `json:"baseImages,omitempty"`   // every Dockerfile FROM, with its file
 	BuildIgnore  string       `json:"buildIgnore,omitempty"`  // .dockerignore or .railwayignore at the root
 	DocsOrData   []string     `json:"docsOrData,omitempty"`   // top-level docs/ or data/ folders the build context would carry
+
+	// GitHub inputs.
+	WorkflowFiles     []Workflow        `json:"workflowFiles,omitempty"`
+	DependabotEntries []DependabotEntry `json:"dependabotEntries,omitempty"`
+	Ecosystems        []Ecosystem       `json:"ecosystems,omitempty"`
 }
 
 // VersionPin is a version or image named in a file.
@@ -136,6 +141,7 @@ func Scan(path string) (Repo, error) {
 	})
 	if err == nil {
 		r.Stub = findStub(abs)
+		r.readWorkflows()
 	}
 	return r, err
 }

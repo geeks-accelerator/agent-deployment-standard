@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.0 (2026-11-19)
+
+GitHub is scored. **Can newly fail:**
+- every GitHub item;
+- X-8 and X-12 (Required).
+
+`--providers railway` turns GitHub off.
+
+- **GitHub provider:**
+  - reads through `gh api` or `GITHUB_TOKEN`, GET only: repo security settings, Dependabot and secret-scanning alerts (counted with `hide_secret=true`), CodeQL, deploy-branch protection (rulesets and classic), the default Actions token, org plan, 2FA and new-repo defaults;
+  - compares each live deployment's commit with its branch head.
+- **Workflow and Dependabot parsing** from local clones: triggers, path filters, cancellation, job timeouts, schedules, runners, action pins, permissions and `id-token`.
+- **GitHub items:**
+
+  | Group | Items |
+  |---|---|
+  | Dependabot | GH-D1 to GH-D4 |
+  | Org | GH-O1, GH-O2 |
+  | Secret and code scanning | GH-S1 to GH-S4 |
+  | Deploy branch | GH-B1, GH-B2 |
+  | Actions | GH-A1 to GH-A3 |
+  | CI cost | GH-C1 to GH-C6 |
+  | Public repos | GH-P1, GH-P2 |
+
+  Items the plan can't support report "not available on this plan".
+- **Cross-provider:**
+  - X-7: Railway's CI wait is backed by required checks.
+  - X-8: the source repo and branch exist, unarchived.
+  - X-9: Railway deploys the default branch.
+  - X-12: the live commit includes every watched change. With no patterns, a root directory bounds what's watched.
+- **The Railway collector** reads each service's deploy trigger (branch, repository, `checkSuites`).
+- **Values:** `alertCriticalDays` (7), `alertHighDays` (30) and `publicRepos`.
+
 ## 0.2.0 (2026-11-19)
 
 From the commit history of six projects, about 16,000 commits, plus Railway's deployment records. **Can newly fail:**
