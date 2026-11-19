@@ -15,18 +15,41 @@ const qProject = `query($id: String!) { project(id: $id) { id name
     serviceInstances { edges { node {
       serviceId serviceName builder healthcheckPath healthcheckTimeout
       restartPolicyType restartPolicyMaxRetries drainingSeconds overlapSeconds numReplicas
-      watchPatterns startCommand railwayConfigFile rootDirectory sleepApplication cronSchedule clearanceEffective
+      watchPatterns startCommand railwayConfigFile rootDirectory sleepApplication cronSchedule nextCronRunAt clearanceEffective
       source { image repo }
       resolvedFileConfig { configFile }
       domains { serviceDomains { domain } customDomains { domain status { verified certificateStatus cdnProvider dnsRecords { fqdn recordType requiredValue } } } }
       activeDeployments { id }
-      latestDeployment { id status createdAt meta }
+      latestDeployment { id status createdAt meta instances { status } }
     } } }
   } } } } }`
 
 const qTCPProxies = `query($env: String!, $service: String!) { tcpProxies(environmentId: $env, serviceId: $service) { domain proxyPort applicationPort } }`
 
 const qBackupSchedules = `query($id: String!) { volumeInstanceBackupScheduleList(volumeInstanceId: $id) { kind cron retentionSeconds } }`
+
+// qCrashed lists a project's deployments that ended CRASHED, newest first.
+const qCrashed = `query($project: String!, $env: String!) {
+  deployments(first: 50, input: {projectId: $project, environmentId: $env, status: {in: [CRASHED]}}) {
+    edges { node { serviceId createdAt } } } }`
+
+// qMetrics reads hourly CPU and memory per service, with their limits.
+const qMetrics = `query($project: String!, $env: String!, $start: DateTime!) {
+  metrics(projectId: $project, environmentId: $env, startDate: $start, sampleRateSeconds: 3600,
+    groupBy: [SERVICE_ID], measurements: [CPU_USAGE, CPU_LIMIT, MEMORY_USAGE_GB, MEMORY_LIMIT_GB]) {
+    measurement tags { serviceId } values { value } } }`
+
+// qUsage is Railway's estimate of a project's usage this month.
+const qUsage = `query($project: String!) {
+  estimatedUsage(projectId: $project, measurements: [CPU_USAGE, MEMORY_USAGE_GB, NETWORK_TX_GB, DISK_USAGE_GB, BACKUP_USAGE_GB]) {
+    measurement estimatedValue } }`
+
+// qHTTPLogs reads up to 1,000 requests to a deployment from the last day.
+// Only status, duration and whether the proxy hit an upstream error are read;
+// paths, IPs and user agents are not requested.
+const qHTTPLogs = `query($deployment: String!, $anchor: String!, $before: String!) {
+  httpLogs(deploymentId: $deployment, anchorDate: $anchor, beforeDate: $before, beforeLimit: 1000) {
+    timestamp httpStatus totalDuration upstreamErrors } }`
 
 const qTriggers = `query($project: String!, $env: String!, $service: String!) {
   deploymentTriggers(projectId: $project, environmentId: $env, serviceId: $service) {

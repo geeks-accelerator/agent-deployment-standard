@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.0 (2026-11-19)
+
+Railway health from what services are doing. **Can newly fail:** RW-L7 and RW-L8 (required), RW-L9 and RW-L10 (recommended). Standard version 0.8.
+
+- **RW-L7 No crash loops:** 3 or more crashed deployments in 7 days, or a crashed instance in the live deployment, fails; a restarting one warns.
+- **RW-L8 Crons keep running:** fails when Railway's next run time is over an hour past.
+- **RW-L9 Few failed requests:** warns when 1% or more of up to 1,000 sampled requests from the last day were 5xx. Only status, duration and the upstream-error flag are read.
+- **RW-L10 Memory stays under its limit:** warns when the 30-day hourly peak reached 80% of the limit.
+- **New fleet values:** `crashLoopCount`, `errorRatePercent`, `memoryWarnPercent`.
+- **Measurements:** per service, CPU and memory peak and 95th percentile, crash count, request error rates and p95 latency; per project, Railway's estimated monthly usage.
+- **The Railway collector** reads, per project, crashed deployments, metrics and estimated usage, and per web service a request sample: about 120 more requests a run. `Options.Now` anchors the windows.
+
 ## 0.7.0 (2026-11-19)
 
 Supabase disk checks. **Can newly fail:** SB-D1 and SB-D3 (required), SB-D2 (recommended). Standard version 0.7.

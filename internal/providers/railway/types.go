@@ -29,6 +29,10 @@ type Project struct {
 	Name        string       `json:"name"`
 	WorkspaceID string       `json:"workspaceId"`
 	Environment *Environment `json:"environment,omitempty"` // nil when the project has no such environment
+	// EstimatedUsage is Railway's estimate of this month's usage, by
+	// measurement (CPU_USAGE in vCPU-minutes, MEMORY_USAGE_GB and
+	// DISK_USAGE_GB in GB-minutes, NETWORK_TX_GB in GB); nil when unread.
+	EstimatedUsage map[string]float64 `json:"estimatedUsage,omitempty"`
 }
 
 // Environment is one environment of a project.
@@ -55,21 +59,22 @@ type ServiceInstance struct {
 	// manifest" (what the latest deployment ran with) or "service settings".
 	SettingsSource string `json:"settingsSource"`
 
-	Builder                 string   `json:"builder"`
-	BuildEnvironment        string   `json:"buildEnvironment,omitempty"`
-	DockerfilePath          string   `json:"dockerfilePath,omitempty"`
-	WatchPatterns           []string `json:"watchPatterns,omitempty"`
-	StartCommand            string   `json:"startCommand,omitempty"`
-	HealthcheckPath         string   `json:"healthcheckPath,omitempty"`
-	HealthcheckTimeout      *int     `json:"healthcheckTimeout,omitempty"`
-	RestartPolicyType       string   `json:"restartPolicyType"`
-	RestartPolicyMaxRetries int      `json:"restartPolicyMaxRetries"`
-	DrainingSeconds         *int     `json:"drainingSeconds,omitempty"`
-	OverlapSeconds          *int     `json:"overlapSeconds,omitempty"`
-	NumReplicas             *int     `json:"numReplicas,omitempty"`
-	CronSchedule            string   `json:"cronSchedule,omitempty"`
-	SleepApplication        bool     `json:"sleepApplication"`
-	RailwayAuth             bool     `json:"railwayAuth"` // Railway Authentication protects its HTTP domains
+	Builder                 string     `json:"builder"`
+	BuildEnvironment        string     `json:"buildEnvironment,omitempty"`
+	DockerfilePath          string     `json:"dockerfilePath,omitempty"`
+	WatchPatterns           []string   `json:"watchPatterns,omitempty"`
+	StartCommand            string     `json:"startCommand,omitempty"`
+	HealthcheckPath         string     `json:"healthcheckPath,omitempty"`
+	HealthcheckTimeout      *int       `json:"healthcheckTimeout,omitempty"`
+	RestartPolicyType       string     `json:"restartPolicyType"`
+	RestartPolicyMaxRetries int        `json:"restartPolicyMaxRetries"`
+	DrainingSeconds         *int       `json:"drainingSeconds,omitempty"`
+	OverlapSeconds          *int       `json:"overlapSeconds,omitempty"`
+	NumReplicas             *int       `json:"numReplicas,omitempty"`
+	CronSchedule            string     `json:"cronSchedule,omitempty"`
+	NextCronRunAt           *time.Time `json:"nextCronRunAt,omitempty"`
+	SleepApplication        bool       `json:"sleepApplication"`
+	RailwayAuth             bool       `json:"railwayAuth"` // Railway Authentication protects its HTTP domains
 
 	CustomDomains  []CustomDomain `json:"customDomains,omitempty"`
 	ServiceDomains []string       `json:"serviceDomains,omitempty"` // *.up.railway.app
@@ -85,6 +90,37 @@ type ServiceInstance struct {
 
 	ActiveDeployments int         `json:"activeDeployments"`
 	LatestDeployment  *Deployment `json:"latestDeployment,omitempty"`
+
+	// Crashes is when this service's deployments ended CRASHED, newest
+	// first (the project's last 50). Nil when unread, empty when none.
+	Crashes []time.Time `json:"crashes"`
+	// Usage is CPU and memory over the metrics window; nil when unread.
+	Usage *Usage `json:"usage,omitempty"`
+	// Requests summarizes a sample of the latest deployment's HTTP requests,
+	// for services with a domain; nil when unread.
+	Requests *Requests `json:"requests,omitempty"`
+}
+
+// Usage is a service's hourly CPU and memory over the metrics window.
+type Usage struct {
+	Days          int     `json:"days"`
+	Samples       int     `json:"samples"`
+	CPUPeak       float64 `json:"cpuPeak"` // vCPU, hourly average
+	CPUP95        float64 `json:"cpuP95"`
+	CPULimit      float64 `json:"cpuLimit"`
+	MemoryPeakGB  float64 `json:"memoryPeakGB"`
+	MemoryP95GB   float64 `json:"memoryP95GB"`
+	MemoryLimitGB float64 `json:"memoryLimitGB"`
+}
+
+// Requests counts a sample of a deployment's HTTP requests. Only counts and
+// durations are kept: never a path, an IP or a user agent.
+type Requests struct {
+	Since          time.Time `json:"since"` // the oldest request in the sample
+	Sampled        int       `json:"sampled"`
+	ServerErrors   int       `json:"serverErrors"`   // HTTP 5xx
+	UpstreamErrors int       `json:"upstreamErrors"` // the proxy reported an upstream error
+	P95Ms          int       `json:"p95Ms"`
 }
 
 // Trigger is a service's deploy trigger.
@@ -124,8 +160,9 @@ type Deployment struct {
 	Regions    []string  `json:"regions,omitempty"` // from the deploy manifest's multi-region config
 	// ApprovalReason is why Railway held the deployment for approval, such as
 	// EXTERNAL_CONTRIBUTOR: the commit's author isn't a member of the workspace.
-	ApprovalReason string `json:"approvalReason,omitempty"`
-	CommitAuthor   string `json:"commitAuthor,omitempty"`
+	ApprovalReason string   `json:"approvalReason,omitempty"`
+	CommitAuthor   string   `json:"commitAuthor,omitempty"`
+	Instances      []string `json:"instances,omitempty"` // each instance's status, such as RUNNING or CRASHED
 }
 
 // Volume is a volume attached to a service, with its backup schedules.

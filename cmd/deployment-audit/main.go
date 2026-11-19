@@ -222,6 +222,7 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	r.opts.Now = now()
 	fleet, problems, err := railway.Collect(ctx, newTransport(), r.opts)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {

@@ -24,7 +24,7 @@ import (
 const SchemaVersion = 2
 
 // StandardVersion is the STANDARD.md version these checks implement.
-const StandardVersion = "0.7"
+const StandardVersion = "0.8"
 
 // Level is how much an item matters.
 type Level string
@@ -273,6 +273,9 @@ type Values struct {
 	AlertHighDays        int               `json:"alertHighDays"`
 	DiskWarnPercent      int               `json:"diskWarnPercent"`         // a volume or database disk this full warns
 	DiskFailPercent      int               `json:"diskFailPercent"`         // and this full fails
+	CrashLoopCount       int               `json:"crashLoopCount"`          // this many crashed deployments in 7 days fail RW-L7
+	ErrorRatePercent     float64           `json:"errorRatePercent"`        // a 5xx share of sampled requests this high warns
+	MemoryWarnPercent    int               `json:"memoryWarnPercent"`       // a memory peak this close to the limit warns
 	PublicRepos          []string          `json:"publicRepos,omitempty"`   // "owner/name"; when set, GH-P2 checks visibility against it
 	Critical             []string          `json:"critical,omitempty"`      // "project/service"
 	SupabaseLinks        map[string]string `json:"supabaseLinks,omitempty"` // Supabase project name -> Railway project, for clones not scanned
@@ -294,7 +297,7 @@ func DefaultValues() Values {
 		HealthTimeoutMin: 10, HealthTimeoutMax: 120, DrainingMin: 30, RestartRetriesMin: 10,
 		AllowedBranches: []string{"main", "master"}, StaleDays: 180, ApprovalGraceMinutes: 60,
 		StuckMinutes: 30, DrillDays: 365, AlertCriticalDays: 7, AlertHighDays: 30,
-		DiskWarnPercent: 80, DiskFailPercent: 90,
+		DiskWarnPercent: 80, DiskFailPercent: 90, CrashLoopCount: 3, ErrorRatePercent: 1, MemoryWarnPercent: 80,
 	}
 }
 

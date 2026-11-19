@@ -2,7 +2,7 @@
 
 **A deployment standard your coding agents follow: Railway, GitHub, Cloudflare and Supabase.** It comes with a read-only scorecard, `deployment-audit`, that checks your live deployments against it, tracks findings over time, and writes a report you can open in a browser.
 
-> **Status: pre-release (v0.7).** Railway, GitHub, Cloudflare and Supabase are scored.
+> **Status: pre-release (v0.8).** Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Quick start
 
@@ -89,6 +89,7 @@ Exit codes:
 
 - **It only reads.** Every Railway call is a GraphQL query, and every GitHub, Cloudflare and Supabase call is a GET. The `supabase` CLI runs only `list` and `get` commands, never `db advisors --linked`, which creates a login role. Guard tests fail the build if a write appears in the source.
 - **It never reads a secret.** Secret-scanning alerts are counted with `hide_secret=true`, so their values are never read. The Cloudflare and Supabase tokens are read from their files or the environment, never printed, and refused if the file is readable by others.
+- **Request samples keep counts only.** For each web service it reads up to 1,000 recent requests' status, duration and upstream-error flag, and keeps counts and a 95th-percentile duration. It never requests a path, an IP address or a user agent.
 - **Outside-in probes are light:** three requests per custom domain, with no redirects followed.
 - **It never reads secrets.** Variables are read by name only, and the API answer it uses has no value field. Commit messages are dropped.
 - **It uses your existing login.** It never handles or reads the `railway` CLI's token file.

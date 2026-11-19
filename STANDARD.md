@@ -2,7 +2,7 @@
 
 **What it is:** a common standard for how coding agents set up and run deployments on Railway, GitHub, Cloudflare and Supabase. It's built from one fleet's measured configuration and failures, checked against the providers' own documentation (§13), and scored by `deployment-audit`.
 **Scorecard:** `deployment-audit` (see the [README](README.md))
-**Version:** 0.7 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
+**Version:** 0.8 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
 **Last verified:** 2026-11-19
 
 > **Start here**
@@ -82,6 +82,7 @@ The scorecard sorts every service into a kind:
 
 **Only if true:**
 - RW-V2, RW-V3 and RW-V4 apply to each volume.
+- Of the live state items, RW-L4 and RW-L9 apply to web services only, and RW-L8 to crons only.
 - RW-E3 applies to each workspace.
 - RW-F1 and RW-F2 apply to projects.
 - RW-C1, RW-C3, RW-B4, RW-B5, RW-I2 and RW-F3 need the project's repo, passed with `--repo` or found with `--repos-under`.
@@ -248,6 +249,21 @@ The scorecard sorts every service into a kind:
 
 **RW-L6 No variable change waits for a deploy.** Recommended, every service. *Why: Railway captures variables per deployment, and a cron reuses its latest one. A removed variable and a fixed key went unused until the next deploy.*
 - After changing a variable, redeploy the service.
+
+**RW-L7 No crash loops.** Required, every service. *Why: a service that keeps crashing drops requests and work every time, and restarts hide it.*
+- It fails when 3 or more deployments ended `CRASHED` in the last 7 days, or when an instance of the live deployment has crashed. An instance restarting right now warns.
+- Railway reports crashes per deployment, not restarts within one, so this sees a loop that ends deployments, not one the restart policy absorbs. RW-R3 keeps those restarts recovering.
+
+**RW-L8 Crons keep running.** Required, cron services. *Why: a cron that stops fails silently, like X-12's lost deploys.* It fails when Railway's next run time is over an hour in the past. Individual runs aren't deployments, so a failed run shows in RW-L7 when its instance crashes.
+
+**RW-L9 Few failed requests.** Recommended, web services. *Why: a steady trickle of 5xx answers is a bug users hit and nobody sees.*
+- The scorecard samples up to 1,000 requests from the last day of the live deployment and warns when 1% or more were 5xx.
+- It reads only each request's status, duration and whether the proxy hit an upstream error: never a path, an IP address or a user agent.
+- On a busy service the sample covers minutes, not the whole day; the reason says when it starts.
+
+**RW-L10 Memory stays under its limit.** Recommended, every service. *Why: at the limit the process is killed, which shows up as a crash.* It warns when the hourly peak over 30 days reached 80% of the limit. Railway reports the plan's maximum as the limit unless one is set, so this mostly fires for services given a smaller one.
+
+Every run records each service's CPU and memory (peak and 95th percentile), its request sample (error rates and p95 latency), its crash count, and each project's estimated monthly usage, as measurements.
 
 ### Fleet
 
@@ -561,6 +577,10 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 | RW-L4 | Web services have an active deployment | R | web | score |
 | RW-L5 | Deployed within 180 days | Rec | every service | score |
 | RW-L6 | No variable change waits for a deploy | Rec | every service | score |
+| RW-L7 | No crash loops | R | every service | score |
+| RW-L8 | Crons keep running | R | cron services | score |
+| RW-L9 | Few failed requests | Rec | web services | score |
+| RW-L10 | Memory stays under its limit | Rec | every service | score |
 | RW-F1 | Every project has a service | Rec | projects | score |
 | RW-F2 | Project names are unique across workspaces | Rec | projects | score |
 | RW-F3 | The repo carries the pointer stub, pinned | Rec | repos | score |

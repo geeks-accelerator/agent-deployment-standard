@@ -51,6 +51,28 @@ func (f *fake) Query(_ context.Context, q string, vars map[string]any) (*Respons
 		return &Response{Data: json.RawMessage(`{"deploymentTriggers":{"edges":[]}}`)}, nil
 	case qBackupSchedules:
 		return &Response{Data: json.RawMessage(`{"volumeInstanceBackupScheduleList":[]}`)}, nil
+	case qCrashed:
+		return &Response{Data: json.RawMessage(`{"deployments":{"edges":[{"node":{"serviceId":"svc-web","createdAt":"2026-11-17T10:00:00Z"}},{"node":{"serviceId":"svc-gone","createdAt":"2026-11-16T10:00:00Z"}}]}}`)}, nil
+	case qMetrics:
+		if vars["start"] == "" {
+			return nil, errors.New("no start date")
+		}
+		return &Response{Data: json.RawMessage(`{"metrics":[
+			{"measurement":"CPU_USAGE","tags":{"serviceId":"svc-web"},"values":[{"value":0.1},{"value":0.4},{"value":0.2}]},
+			{"measurement":"CPU_LIMIT","tags":{"serviceId":"svc-web"},"values":[{"value":32}]},
+			{"measurement":"MEMORY_USAGE_GB","tags":{"serviceId":"svc-web"},"values":[{"value":0.3},{"value":0.9},{"value":0.5}]},
+			{"measurement":"MEMORY_LIMIT_GB","tags":{"serviceId":"svc-web"},"values":[{"value":8},{"value":1}]},
+			{"measurement":"MEMORY_USAGE_GB","tags":{"serviceId":"svc-gone"},"values":[{"value":5}]}]}`)}, nil
+	case qUsage:
+		return &Response{Data: json.RawMessage(`{"estimatedUsage":[{"measurement":"CPU_USAGE","estimatedValue":98.9},{"measurement":"NETWORK_TX_GB","estimatedValue":3.5}]}`)}, nil
+	case qHTTPLogs:
+		if vars["deployment"] != "d-1" {
+			return nil, errors.New("only web has a domain")
+		}
+		return &Response{Data: json.RawMessage(`{"httpLogs":[
+			{"timestamp":"2026-11-18T09:00:00Z","httpStatus":200,"totalDuration":20,"upstreamErrors":""},
+			{"timestamp":"2026-11-18T08:00:00Z","httpStatus":502,"totalDuration":3000,"upstreamErrors":"[{\"error\":\"connection refused\"}]"},
+			{"timestamp":"2026-11-18T10:00:00Z","httpStatus":200,"totalDuration":40,"upstreamErrors":"[]"}]}`)}, nil
 	}
 	return nil, errors.New("unexpected query")
 }
@@ -281,5 +303,47 @@ func TestCLIRetriesOnceWhenLimited(t *testing.T) {
 	}}
 	if _, err := c.Query(context.Background(), "query { ok }", nil); err != nil || calls != 2 {
 		t.Errorf("%d calls, %v; want a retry after the rate limit", calls, err)
+	}
+}
+
+func TestCollectHealth(t *testing.T) {
+	fleet, problems, err := Collect(context.Background(), &fake{}, Options{Now: time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range problems {
+		if !strings.Contains(p.Message, "workspace policy") {
+			t.Errorf("unexpected problem: %+v", p)
+		}
+	}
+	alpha := fleet.Projects[0]
+	if alpha.EstimatedUsage["CPU_USAGE"] != 98.9 || alpha.EstimatedUsage["NETWORK_TX_GB"] != 3.5 {
+		t.Errorf("estimated usage: %v", alpha.EstimatedUsage)
+	}
+	var web, db ServiceInstance
+	for _, s := range alpha.Environment.Services {
+		switch s.Name {
+		case "web":
+			web = s
+		case "Postgres":
+			db = s
+		}
+	}
+	if len(web.Crashes) != 1 || db.Crashes == nil || len(db.Crashes) != 0 {
+		t.Errorf("crashes: web %v, db %v (read, so empty rather than nil)", web.Crashes, db.Crashes)
+	}
+	u := web.Usage
+	if u == nil || u.CPUPeak != 0.4 || u.MemoryPeakGB != 0.9 || u.MemoryLimitGB != 1 || u.CPULimit != 32 || u.Samples != 3 || u.Days != MetricsDays {
+		t.Errorf("usage: %+v (the limit is the latest value)", u)
+	}
+	if db.Usage != nil {
+		t.Errorf("a service with no samples has no usage: %+v", db.Usage)
+	}
+	r := web.Requests
+	if r == nil || r.Sampled != 3 || r.ServerErrors != 1 || r.UpstreamErrors != 1 || r.P95Ms != 3000 || r.Since.Hour() != 8 {
+		t.Errorf("requests: %+v", r)
+	}
+	if db.Requests != nil {
+		t.Error("a service with no domain isn't sampled")
 	}
 }

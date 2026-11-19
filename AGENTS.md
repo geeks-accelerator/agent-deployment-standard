@@ -2,7 +2,7 @@
 
 This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments, scores them against the standard, saves the results over time, and writes text, JSON, Markdown and HTML reports. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
 
-**Status:** v0.7, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
+**Status:** v0.8, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Layout
 
@@ -11,7 +11,7 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
 - `internal/providers/railway/`: Railway's GraphQL API.
   - `transport.go`: the one request path, either `railway api` with the CLI login, or HTTP with `RAILWAY_API_TOKEN`. Responses are size-capped.
   - `queries.go`: every query. Each one reads; none writes.
-  - `collect.go`: builds the `Fleet`. The deploy manifest wins over service settings. Anything unreadable becomes a `Problem`.
+  - `collect.go`: builds the `Fleet`. The deploy manifest wins over service settings. Anything unreadable becomes a `Problem`. `health` reads, per project, crashed deployments, 30 days of hourly CPU and memory, estimated usage, and a 1,000-request sample per web service, reduced to counts in the collector.
 - `internal/providers/github/`: GitHub's REST API.
   - Reads through `gh api --include` or `GITHUB_TOKEN`, with GET only (a guard test checks this).
   - Reads repo security settings, alert counts (secret alerts with `hide_secret=true`), branch protection, Actions token permissions, org settings, and the compare between each live commit and its branch head.

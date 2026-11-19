@@ -105,6 +105,9 @@ func (c *checker) railway() {
 		for _, v := range env.Volumes {
 			c.volume(name, svcName[v.ServiceID], v)
 		}
+		for m, v := range p.EstimatedUsage {
+			c.measure(name, "", "", "estimated_"+strings.ToLower(m), v)
+		}
 	}
 }
 
@@ -369,6 +372,7 @@ func (c *checker) service(project, rawProject string, s railway.ServiceInstance,
 			add("RW-L4", Pass, "serving", "")
 		}
 	}
+	c.health(project, s, web)
 
 	// Next level.
 	if contains(c.v.Critical, project+"/"+s.Name) {
@@ -693,4 +697,112 @@ func contains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// health runs RW-L7 to RW-L10 from what the service is doing: crashes, its
+// cron schedule, failed requests and memory. It records the numbers behind
+// them as measurements.
+func (c *checker) health(project string, s railway.ServiceInstance, web bool) {
+	add := func(id string, st Status, reason, value string) { c.add(id, project, s.Name, "", st, reason, value) }
+	measure := func(name string, v float64) { c.measure(project, s.Name, "", name, v) }
+	var live []string
+	if s.LatestDeployment != nil {
+		live = s.LatestDeployment.Instances
+	}
+
+	// RW-L7: no crash loops.
+	switch {
+	case contains(live, "CRASHED"):
+		add("RW-L7", Fail, "an instance of the live deployment has crashed", "crashed now")
+	case s.Crashes == nil:
+		add("RW-L7", NotChecked, "crashed deployments couldn't be read", "")
+	default:
+		n := 0
+		for _, t := range s.Crashes {
+			if c.now.Sub(t) <= 7*24*time.Hour {
+				n++
+			}
+		}
+		measure("crashes_7d", float64(n))
+		switch {
+		case n >= c.v.CrashLoopCount:
+			add("RW-L7", Fail, fmt.Sprintf("%d deployments crashed in the last 7 days", n), "crash loop")
+		case contains(live, "RESTARTING"):
+			add("RW-L7", Warn, "an instance of the live deployment is restarting", "restarting")
+		case n > 0:
+			add("RW-L7", Pass, fmt.Sprintf("%d deployment crashed in the last 7 days, under the %d that make a loop", n, c.v.CrashLoopCount), "")
+		default:
+			add("RW-L7", Pass, "no deployment crashed in the last 7 days", "")
+		}
+	}
+
+	// RW-L8: crons keep running.
+	if s.CronSchedule != "" {
+		switch {
+		case s.NextCronRunAt == nil:
+			add("RW-L8", NotChecked, "the next run time wasn't read", "")
+		case c.now.Sub(*s.NextCronRunAt) > time.Hour:
+			add("RW-L8", Fail, "the next run was due "+s.NextCronRunAt.UTC().Format("2006-01-02 15:04Z")+" and hasn't happened", "overdue")
+		default:
+			add("RW-L8", Pass, "next run "+s.NextCronRunAt.UTC().Format("2006-01-02 15:04Z")+" ("+s.CronSchedule+")", "scheduled")
+		}
+	}
+
+	// RW-L9: few failed requests.
+	if web {
+		r := s.Requests
+		switch {
+		case r == nil:
+			add("RW-L9", NotChecked, "requests couldn't be read", "")
+		case r.Sampled == 0:
+			add("RW-L9", Pass, "no requests in the last day", "no traffic")
+		default:
+			pct := 100 * float64(r.ServerErrors) / float64(r.Sampled)
+			measure("requests_sampled", float64(r.Sampled))
+			measure("server_error_pct", pct)
+			measure("upstream_error_pct", 100*float64(r.UpstreamErrors)/float64(r.Sampled))
+			measure("p95_ms", float64(r.P95Ms))
+			why := fmt.Sprintf("%d of %d requests since %s were 5xx (%.1f%%); p95 %d ms", r.ServerErrors, r.Sampled, r.Since.UTC().Format("2006-01-02 15:04Z"), pct, r.P95Ms)
+			st := Pass
+			if pct >= c.v.ErrorRatePercent {
+				st = Warn
+			}
+			add("RW-L9", st, why, errorBand(pct))
+		}
+	}
+
+	// RW-L10: memory stays under its limit.
+	u := s.Usage
+	switch {
+	case u == nil:
+		add("RW-L10", NotChecked, "no CPU or memory metrics for the window", "")
+	case u.MemoryLimitGB <= 0:
+		add("RW-L10", NotChecked, "the memory limit wasn't read", "")
+	default:
+		pct := 100 * u.MemoryPeakGB / u.MemoryLimitGB
+		measure("memory_peak_gb", u.MemoryPeakGB)
+		measure("memory_p95_gb", u.MemoryP95GB)
+		measure("memory_limit_gb", u.MemoryLimitGB)
+		measure("cpu_peak_vcpu", u.CPUPeak)
+		measure("cpu_p95_vcpu", u.CPUP95)
+		measure("cpu_limit_vcpu", u.CPULimit)
+		st := Pass
+		if pct >= float64(c.v.MemoryWarnPercent) {
+			st = Warn
+		}
+		add("RW-L10", st, fmt.Sprintf("memory peaked at %.2f of %.0f GB (%.0f%%) over %d days", u.MemoryPeakGB, u.MemoryLimitGB, pct, u.Days), band(pct))
+	}
+}
+
+// errorBand is a failure rate's band: "none", "under 1%", "1 to 5%" or "5% or more".
+func errorBand(pct float64) string {
+	switch {
+	case pct == 0:
+		return "none"
+	case pct < 1:
+		return "under 1%"
+	case pct < 5:
+		return "1 to 5%"
+	}
+	return "5% or more"
 }

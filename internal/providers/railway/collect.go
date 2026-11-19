@@ -16,7 +16,12 @@ type Options struct {
 	Workspace   string // workspace name or ID; empty means every workspace
 	Project     string // project name or ID; empty means every project
 	Concurrency int    // projects read at once; defaults to 6
+	// Now anchors the metrics window and the request sample; defaults to time.Now.
+	Now time.Time
 }
+
+// MetricsDays is the window CPU and memory are read over.
+const MetricsDays = 30
 
 // Collect reads the fleet. It returns an error only when nothing could be
 // read at all; anything narrower becomes a Problem.
@@ -26,6 +31,9 @@ func Collect(ctx context.Context, t Transport, opts Options) (*Fleet, []Problem,
 	}
 	if opts.Concurrency < 1 {
 		opts.Concurrency = 6
+	}
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
 	}
 	c := &collector{t: t, opts: opts}
 
@@ -161,23 +169,24 @@ func (c *collector) query(ctx context.Context, scope, q string, vars map[string]
 }
 
 type rawService struct {
-	ServiceID               string   `json:"serviceId"`
-	ServiceName             string   `json:"serviceName"`
-	Builder                 string   `json:"builder"`
-	HealthcheckPath         *string  `json:"healthcheckPath"`
-	HealthcheckTimeout      *int     `json:"healthcheckTimeout"`
-	RestartPolicyType       string   `json:"restartPolicyType"`
-	RestartPolicyMaxRetries int      `json:"restartPolicyMaxRetries"`
-	DrainingSeconds         *int     `json:"drainingSeconds"`
-	OverlapSeconds          *int     `json:"overlapSeconds"`
-	NumReplicas             *int     `json:"numReplicas"`
-	WatchPatterns           []string `json:"watchPatterns"`
-	StartCommand            *string  `json:"startCommand"`
-	RailwayConfigFile       *string  `json:"railwayConfigFile"`
-	RootDirectory           *string  `json:"rootDirectory"`
-	SleepApplication        *bool    `json:"sleepApplication"`
-	CronSchedule            *string  `json:"cronSchedule"`
-	ClearanceEffective      bool     `json:"clearanceEffective"`
+	ServiceID               string     `json:"serviceId"`
+	ServiceName             string     `json:"serviceName"`
+	Builder                 string     `json:"builder"`
+	HealthcheckPath         *string    `json:"healthcheckPath"`
+	HealthcheckTimeout      *int       `json:"healthcheckTimeout"`
+	RestartPolicyType       string     `json:"restartPolicyType"`
+	RestartPolicyMaxRetries int        `json:"restartPolicyMaxRetries"`
+	DrainingSeconds         *int       `json:"drainingSeconds"`
+	OverlapSeconds          *int       `json:"overlapSeconds"`
+	NumReplicas             *int       `json:"numReplicas"`
+	WatchPatterns           []string   `json:"watchPatterns"`
+	StartCommand            *string    `json:"startCommand"`
+	RailwayConfigFile       *string    `json:"railwayConfigFile"`
+	RootDirectory           *string    `json:"rootDirectory"`
+	SleepApplication        *bool      `json:"sleepApplication"`
+	CronSchedule            *string    `json:"cronSchedule"`
+	NextCronRunAt           *time.Time `json:"nextCronRunAt"`
+	ClearanceEffective      bool       `json:"clearanceEffective"`
 	Source                  *struct {
 		Image *string `json:"image"`
 		Repo  *string `json:"repo"`
@@ -211,6 +220,9 @@ type rawService struct {
 		Status    string          `json:"status"`
 		CreatedAt time.Time       `json:"createdAt"`
 		Meta      json.RawMessage `json:"meta"`
+		Instances []struct {
+			Status string `json:"status"`
+		} `json:"instances"`
 	} `json:"latestDeployment"`
 }
 
@@ -327,6 +339,7 @@ func (c *collector) project(ctx context.Context, p *Project) {
 		out.Services = append(out.Services, s)
 	}
 	sort.Slice(out.Services, func(i, j int) bool { return out.Services[i].Name < out.Services[j].Name })
+	c.health(ctx, p, env.ID, out.Services)
 
 	for _, e := range env.VolumeInstances.Edges {
 		v := Volume{ID: e.Node.ID, ServiceID: deref(e.Node.ServiceID), MountPath: e.Node.MountPath, UsedMB: e.Node.CurrentSizeMB, LimitMB: e.Node.SizeMB}
@@ -361,6 +374,7 @@ func convertService(r rawService) ServiceInstance {
 		ConfigFileSetting:       deref(r.RailwayConfigFile),
 		RootDirectory:           deref(r.RootDirectory),
 		CronSchedule:            deref(r.CronSchedule),
+		NextCronRunAt:           r.NextCronRunAt,
 		RailwayAuth:             r.ClearanceEffective,
 		ActiveDeployments:       len(r.ActiveDeployments),
 		SettingsSource:          "service settings",
@@ -391,6 +405,9 @@ func convertService(r rawService) ServiceInstance {
 	}
 	if ld := r.LatestDeployment; ld != nil {
 		d := &Deployment{ID: ld.ID, Status: ld.Status, CreatedAt: ld.CreatedAt}
+		for _, in := range ld.Instances {
+			d.Instances = append(d.Instances, in.Status)
+		}
 		var meta struct {
 			Branch          string    `json:"branch"`
 			CommitHash      string    `json:"commitHash"`
@@ -494,4 +511,145 @@ func deref[T any](p *T) T {
 		return zero
 	}
 	return *p
+}
+
+// health reads what's happening in a project's services: crashed
+// deployments, CPU and memory, a sample of requests, and estimated usage.
+func (c *collector) health(ctx context.Context, p *Project, envID string, svcs []ServiceInstance) {
+	scope := "project " + p.Name
+	byID := map[string]*ServiceInstance{}
+	for i := range svcs {
+		byID[svcs[i].ServiceID] = &svcs[i]
+	}
+
+	var cr struct {
+		Deployments struct {
+			Edges []struct {
+				Node struct {
+					ServiceID string    `json:"serviceId"`
+					CreatedAt time.Time `json:"createdAt"`
+				} `json:"node"`
+			} `json:"edges"`
+		} `json:"deployments"`
+	}
+	if err := c.query(ctx, scope, qCrashed, map[string]any{"project": p.ID, "env": envID}, &cr); err != nil {
+		c.problem(scope, "crashed deployments: "+err.Error())
+	} else {
+		for i := range svcs {
+			svcs[i].Crashes = []time.Time{}
+		}
+		for _, e := range cr.Deployments.Edges {
+			if s := byID[e.Node.ServiceID]; s != nil {
+				s.Crashes = append(s.Crashes, e.Node.CreatedAt)
+			}
+		}
+	}
+
+	var mr struct {
+		Metrics []struct {
+			Measurement string `json:"measurement"`
+			Tags        struct {
+				ServiceID string `json:"serviceId"`
+			} `json:"tags"`
+			Values []struct {
+				Value float64 `json:"value"`
+			} `json:"values"`
+		} `json:"metrics"`
+	}
+	start := c.opts.Now.Add(-MetricsDays * 24 * time.Hour).UTC().Format(time.RFC3339)
+	if err := c.query(ctx, scope, qMetrics, map[string]any{"project": p.ID, "env": envID, "start": start}, &mr); err != nil {
+		c.problem(scope, "metrics: "+err.Error())
+	} else {
+		for _, m := range mr.Metrics {
+			s := byID[m.Tags.ServiceID]
+			if s == nil || len(m.Values) == 0 {
+				continue // a deleted service, or no samples
+			}
+			if s.Usage == nil {
+				s.Usage = &Usage{Days: MetricsDays}
+			}
+			vals := make([]float64, len(m.Values))
+			for i, v := range m.Values {
+				vals[i] = v.Value
+			}
+			peak, p95 := peakAndP95(vals)
+			switch m.Measurement {
+			case "CPU_USAGE":
+				s.Usage.CPUPeak, s.Usage.CPUP95, s.Usage.Samples = peak, p95, len(vals)
+			case "CPU_LIMIT":
+				s.Usage.CPULimit = vals[len(vals)-1]
+			case "MEMORY_USAGE_GB":
+				s.Usage.MemoryPeakGB, s.Usage.MemoryP95GB = peak, p95
+			case "MEMORY_LIMIT_GB":
+				s.Usage.MemoryLimitGB = vals[len(vals)-1]
+			}
+		}
+	}
+
+	var ur struct {
+		EstimatedUsage []struct {
+			Measurement    string  `json:"measurement"`
+			EstimatedValue float64 `json:"estimatedValue"`
+		} `json:"estimatedUsage"`
+	}
+	if err := c.query(ctx, scope, qUsage, map[string]any{"project": p.ID}, &ur); err != nil {
+		c.problem(scope, "estimated usage: "+err.Error())
+	} else {
+		p.EstimatedUsage = map[string]float64{}
+		for _, u := range ur.EstimatedUsage {
+			p.EstimatedUsage[u.Measurement] = u.EstimatedValue
+		}
+	}
+
+	anchor := c.opts.Now.UTC().Format(time.RFC3339)
+	before := c.opts.Now.Add(-24 * time.Hour).UTC().Format(time.RFC3339)
+	for i := range svcs {
+		s := &svcs[i]
+		if s.LatestDeployment == nil || len(s.CustomDomains)+len(s.ServiceDomains) == 0 {
+			continue
+		}
+		var hr struct {
+			HTTPLogs []struct {
+				Timestamp      time.Time `json:"timestamp"`
+				HTTPStatus     int       `json:"httpStatus"`
+				TotalDuration  float64   `json:"totalDuration"`
+				UpstreamErrors string    `json:"upstreamErrors"`
+			} `json:"httpLogs"`
+		}
+		vars := map[string]any{"deployment": s.LatestDeployment.ID, "anchor": anchor, "before": before}
+		if err := c.query(ctx, p.Name+"/"+s.Name, qHTTPLogs, vars, &hr); err != nil {
+			c.problem(p.Name+"/"+s.Name, "requests: "+err.Error())
+			continue
+		}
+		r := &Requests{Sampled: len(hr.HTTPLogs)}
+		durs := make([]float64, 0, len(hr.HTTPLogs))
+		for _, l := range hr.HTTPLogs {
+			if r.Since.IsZero() || l.Timestamp.Before(r.Since) {
+				r.Since = l.Timestamp
+			}
+			if l.HTTPStatus >= 500 {
+				r.ServerErrors++
+			}
+			if e := strings.TrimSpace(l.UpstreamErrors); e != "" && e != "[]" {
+				r.UpstreamErrors++
+			}
+			durs = append(durs, l.TotalDuration)
+		}
+		if len(durs) > 0 {
+			_, p95 := peakAndP95(durs)
+			r.P95Ms = int(p95)
+		}
+		s.Requests = r
+	}
+}
+
+// peakAndP95 returns the largest value and the 95th percentile.
+func peakAndP95(vals []float64) (float64, float64) {
+	s := append([]float64(nil), vals...)
+	sort.Float64s(s)
+	i := int(0.95*float64(len(s))+0.5) - 1
+	if i < 0 {
+		i = 0
+	}
+	return s[len(s)-1], s[i]
 }

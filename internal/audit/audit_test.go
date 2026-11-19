@@ -24,7 +24,10 @@ func good() railway.ServiceInstance {
 		StartCommand: "node server.js", HealthcheckPath: "/api/health", HealthcheckTimeout: ip(60),
 		RestartPolicyType: "ALWAYS", DrainingSeconds: ip(30), CustomDomains: []railway.CustomDomain{{Domain: "alpha.example"}},
 		ActiveDeployments: 1, VariableNames: []string{"DATABASE_URL", "NEXT_PUBLIC_SITE_URL"},
-		LatestDeployment: &railway.Deployment{Status: "SUCCESS", CreatedAt: at.Add(-24 * time.Hour), Branch: "main"},
+		LatestDeployment: &railway.Deployment{Status: "SUCCESS", CreatedAt: at.Add(-24 * time.Hour), Branch: "main", Instances: []string{"RUNNING"}},
+		Crashes:          []time.Time{},
+		Usage:            &railway.Usage{Days: 30, Samples: 720, CPUPeak: 0.3, CPUP95: 0.1, CPULimit: 32, MemoryPeakGB: 0.5, MemoryP95GB: 0.3, MemoryLimitGB: 32},
+		Requests:         &railway.Requests{Since: at.Add(-6 * time.Hour), Sampled: 1000, P95Ms: 40},
 	}
 }
 
@@ -443,8 +446,88 @@ func TestVolumeHeadroom(t *testing.T) {
 		if c.size > 0 && (measured["alpha/web:/data used_mb"] != c.used || measured["alpha/web:/data limit_mb"] != c.size) {
 			t.Errorf("%s: measurements %v", c.name, measured)
 		}
-		if c.size == 0 && len(r.Measurements) != 0 {
-			t.Errorf("%s: nothing should be measured without a size: %v", c.name, r.Measurements)
+		if c.size == 0 && len(measured) != 0 {
+			for k := range measured {
+				if strings.Contains(k, ":/data") {
+					t.Errorf("%s: the volume shouldn't be measured without a size: %v", c.name, measured)
+				}
+			}
+		}
+	}
+}
+
+func TestLiveHealth(t *testing.T) {
+	recent, old := at.Add(-2*24*time.Hour), at.Add(-10*24*time.Hour)
+	next := func(d time.Duration) *time.Time { x := at.Add(d); return &x }
+	cases := []struct {
+		name   string
+		mutate func(*railway.ServiceInstance)
+		values func(*Values)
+		id     string
+		want   Status
+		value  string
+	}{
+		{"no crashes", nil, nil, "RW-L7", Pass, ""},
+		{"three crashes this week", func(s *railway.ServiceInstance) { s.Crashes = []time.Time{recent, recent, recent} }, nil, "RW-L7", Fail, "crash loop"},
+		{"old crashes don't count", func(s *railway.ServiceInstance) { s.Crashes = []time.Time{recent, recent, old, old} }, nil, "RW-L7", Pass, ""},
+		{"crashed now", func(s *railway.ServiceInstance) { s.LatestDeployment.Instances = []string{"RUNNING", "CRASHED"} }, nil, "RW-L7", Fail, "crashed now"},
+		{"restarting now", func(s *railway.ServiceInstance) { s.LatestDeployment.Instances = []string{"RESTARTING"} }, nil, "RW-L7", Warn, "restarting"},
+		{"crashes unread", func(s *railway.ServiceInstance) { s.Crashes = nil }, nil, "RW-L7", NotChecked, ""},
+		{"fleet crash count", func(s *railway.ServiceInstance) { s.Crashes = []time.Time{recent} }, func(v *Values) { v.CrashLoopCount = 1 }, "RW-L7", Fail, "crash loop"},
+		{"cron scheduled", func(s *railway.ServiceInstance) { s.CronSchedule, s.NextCronRunAt = "0 3 * * *", next(time.Hour) }, nil, "RW-L8", Pass, "scheduled"},
+		{"cron overdue", func(s *railway.ServiceInstance) { s.CronSchedule, s.NextCronRunAt = "0 3 * * *", next(-3*time.Hour) }, nil, "RW-L8", Fail, "overdue"},
+		{"cron just due", func(s *railway.ServiceInstance) { s.CronSchedule, s.NextCronRunAt = "* * * * *", next(-time.Minute) }, nil, "RW-L8", Pass, "scheduled"},
+		{"cron time unread", func(s *railway.ServiceInstance) { s.CronSchedule = "0 3 * * *" }, nil, "RW-L8", NotChecked, ""},
+		{"not a cron", nil, nil, "RW-L8", "", ""},
+		{"no failed requests", nil, nil, "RW-L9", Pass, "none"},
+		{"half a percent", func(s *railway.ServiceInstance) { s.Requests.ServerErrors = 5 }, nil, "RW-L9", Pass, "under 1%"},
+		{"two percent warns", func(s *railway.ServiceInstance) { s.Requests.ServerErrors = 20 }, nil, "RW-L9", Warn, "1 to 5%"},
+		{"no traffic", func(s *railway.ServiceInstance) { s.Requests = &railway.Requests{} }, nil, "RW-L9", Pass, "no traffic"},
+		{"requests unread", func(s *railway.ServiceInstance) { s.Requests = nil }, nil, "RW-L9", NotChecked, ""},
+		{"not web", func(s *railway.ServiceInstance) { s.CustomDomains, s.ServiceDomains = nil, nil }, nil, "RW-L9", "", ""},
+		{"memory fine", nil, nil, "RW-L10", Pass, "0 to 10%"},
+		{"memory near a set limit", func(s *railway.ServiceInstance) { s.Usage.MemoryLimitGB, s.Usage.MemoryPeakGB = 1, 0.9 }, nil, "RW-L10", Warn, "90 to 100%"},
+		{"metrics unread", func(s *railway.ServiceInstance) { s.Usage = nil }, nil, "RW-L10", NotChecked, ""},
+		{"memory declined", func(s *railway.ServiceInstance) { s.Usage.MemoryLimitGB, s.Usage.MemoryPeakGB = 1, 0.9 },
+			func(v *Values) {
+				v.Declines = []CentralDecline{{ID: "RW-L10", Target: "alpha/web", Reason: "a cache that fills its memory by design"}}
+			}, "RW-L10", Declined, "90 to 100%"},
+	}
+	for _, c := range cases {
+		s := good()
+		if c.mutate != nil {
+			c.mutate(&s)
+		}
+		v := DefaultValues()
+		if c.values != nil {
+			c.values(&v)
+		}
+		r := runOn(fleetOf(s), nil, v)
+		f, ok := find(r, c.id, "web")
+		if !ok {
+			if c.want != "" {
+				t.Errorf("%s: no %s finding", c.name, c.id)
+			}
+			continue
+		}
+		if f.Status != c.want || f.Value != c.value {
+			t.Errorf("%s: %s = %s %q (%s), want %s %q", c.name, c.id, f.Status, f.Value, f.Reason, c.want, c.value)
+		}
+	}
+}
+
+func TestLiveHealthMeasurements(t *testing.T) {
+	s := good()
+	f := fleetOf(s)
+	f.Projects[0].EstimatedUsage = map[string]float64{"CPU_USAGE": 98.9}
+	got := map[string]float64{}
+	for _, m := range runOn(f, nil, DefaultValues()).Measurements {
+		got[m.Target()+" "+m.Name] = m.Value
+	}
+	for _, k := range []string{"alpha/web crashes_7d", "alpha/web requests_sampled", "alpha/web server_error_pct", "alpha/web p95_ms",
+		"alpha/web memory_peak_gb", "alpha/web cpu_p95_vcpu", "alpha estimated_cpu_usage"} {
+		if _, ok := got[k]; !ok {
+			t.Errorf("missing measurement %q: %v", k, got)
 		}
 	}
 }
