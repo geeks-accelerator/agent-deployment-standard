@@ -2,7 +2,7 @@
 
 **A deployment standard your coding agents follow: Railway, GitHub, Cloudflare and Supabase.** It comes with a read-only scorecard, `deployment-audit`, that checks your live deployments against it, tracks findings over time, and writes a report you can open in a browser.
 
-> **Status: pre-release (v0.8).** Railway, GitHub, Cloudflare and Supabase are scored.
+> **Status: pre-release (v0.9).** Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Quick start
 

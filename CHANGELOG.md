@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.0 (2026-11-19)
+
+Supabase health from the metrics scrape. **Can newly fail:** nothing required; SB-D4 and SB-P2 to SB-P4 (recommended) can warn. Standard version 0.9.
+
+- **SB-D4 No replication slot holds WAL:** warns when a slot is 1 GB behind.
+- **SB-P2 Memory fits the compute:** warns at 70% swap used, Supabase's own sign that the compute doesn't fit.
+- **SB-P3 Connections have headroom:** warns at 80% of the database's max connections, which the scrape reports directly.
+- **SB-P4 No long-running transaction:** warns when one has been open an hour.
+- **New fleet values:** `swapWarnPercent`, `connectionWarnPercent`, `slotLagWarnMB`, `longTransactionMinutes`.
+- **Measurements:** the scrape's readings (memory, swap, connections, WAL size, longest transaction) and running totals (commits, rollbacks, deadlocks, cache hits and reads, temporary bytes, statements and their time). The change in a total between two saved runs is what happened in between.
+- The provider keeps only the project's own database's series, so a read replica's readings can't stand in for it.
+
 ## 0.8.0 (2026-11-19)
 
 Railway health from what services are doing. **Can newly fail:** RW-L7 and RW-L8 (required), RW-L9 and RW-L10 (recommended). Standard version 0.8.

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -60,6 +61,31 @@ type Project struct {
 	ReadOnly      *bool    `json:"readOnly,omitempty"`      // the database is in read-only mode
 	Compute       *string  `json:"compute,omitempty"`       // the compute add-on, such as "ci_micro"; "" when none is selected
 	DatabaseBytes *float64 `json:"databaseBytes,omitempty"` // the postgres database's size, from the metrics scrape
+	Metrics       *Metrics `json:"metrics,omitempty"`       // from the metrics scrape
+}
+
+// Metrics are the primary database's readings at the time of the scrape.
+// The *Total fields count up from the last stats reset, so only the change
+// between two runs says what happened in between.
+type Metrics struct {
+	MemTotalBytes      float64  `json:"memTotalBytes"`
+	MemAvailableBytes  float64  `json:"memAvailableBytes"`
+	SwapTotalBytes     float64  `json:"swapTotalBytes"`
+	SwapFreeBytes      float64  `json:"swapFreeBytes"`
+	Backends           float64  `json:"backends"`
+	MaxConnections     float64  `json:"maxConnections"`
+	SlotLagBytes       *float64 `json:"slotLagBytes,omitempty"` // nil: no replication slots
+	LongestXactSeconds float64  `json:"longestXactSeconds"`
+	WALSizeMB          float64  `json:"walSizeMB"`
+
+	DeadlocksTotal        float64 `json:"deadlocksTotal"`
+	RollbacksTotal        float64 `json:"rollbacksTotal"`
+	CommitsTotal          float64 `json:"commitsTotal"`
+	BlocksHitTotal        float64 `json:"blocksHitTotal"`
+	BlocksReadTotal       float64 `json:"blocksReadTotal"`
+	TempBytesTotal        float64 `json:"tempBytesTotal"`
+	StatementsTotal       float64 `json:"statementsTotal"`
+	StatementSecondsTotal float64 `json:"statementSecondsTotal"`
 }
 
 // Disk is the database disk's use, and how far autoscale may grow it.
@@ -474,12 +500,62 @@ func readInfra(ctx context.Context, src Source, p *Project, add func(string, str
 		}
 	}
 	if b := get("metrics"); b != nil {
-		for _, s := range parseMetrics(b, "pg_database_size_bytes") {
+		readMetrics(b, p)
+	}
+}
+
+// metricFields maps each kept series to where it goes.
+var metricFields = map[string]func(*Metrics) *float64{
+	"node_memory_MemTotal_bytes":            func(m *Metrics) *float64 { return &m.MemTotalBytes },
+	"node_memory_MemAvailable_bytes":        func(m *Metrics) *float64 { return &m.MemAvailableBytes },
+	"node_memory_SwapTotal_bytes":           func(m *Metrics) *float64 { return &m.SwapTotalBytes },
+	"node_memory_SwapFree_bytes":            func(m *Metrics) *float64 { return &m.SwapFreeBytes },
+	"pg_stat_database_num_backends":         func(m *Metrics) *float64 { return &m.Backends },
+	"max_connections_connection_count":      func(m *Metrics) *float64 { return &m.MaxConnections },
+	"pg_stat_activity_xact_runtime":         func(m *Metrics) *float64 { return &m.LongestXactSeconds },
+	"pg_wal_size_mb":                        func(m *Metrics) *float64 { return &m.WALSizeMB },
+	"pg_stat_database_deadlocks_total":      func(m *Metrics) *float64 { return &m.DeadlocksTotal },
+	"pg_stat_database_xact_rollback_total":  func(m *Metrics) *float64 { return &m.RollbacksTotal },
+	"pg_stat_database_xact_commit_total":    func(m *Metrics) *float64 { return &m.CommitsTotal },
+	"pg_stat_database_blks_hit_total":       func(m *Metrics) *float64 { return &m.BlocksHitTotal },
+	"pg_stat_database_blks_read_total":      func(m *Metrics) *float64 { return &m.BlocksReadTotal },
+	"pg_stat_database_temp_bytes_total":     func(m *Metrics) *float64 { return &m.TempBytesTotal },
+	"pg_stat_statements_total_queries":      func(m *Metrics) *float64 { return &m.StatementsTotal },
+	"pg_stat_statements_total_time_seconds": func(m *Metrics) *float64 { return &m.StatementSecondsTotal },
+}
+
+// readMetrics keeps the series the standard uses, from the project's own
+// database (a read replica reports under another identifier).
+func readMetrics(b []byte, p *Project) {
+	names := []string{"pg_database_size_bytes", "replication_slots_max_lag_bytes"}
+	for n := range metricFields {
+		names = append(names, n)
+	}
+	m := &Metrics{}
+	seen := false
+	for _, s := range parseMetrics(b, names...) {
+		if id, ok := s.Labels["supabase_identifier"]; ok && id != p.Ref {
+			continue
+		}
+		switch s.Name {
+		case "pg_database_size_bytes":
 			if s.Labels["datname"] == "postgres" {
 				v := s.Value
 				p.DatabaseBytes = &v
 			}
+		case "replication_slots_max_lag_bytes":
+			if !math.IsNaN(s.Value) { // NaN: no slots
+				v := s.Value
+				m.SlotLagBytes = &v
+			}
+			seen = true
+		default:
+			*metricFields[s.Name](m) = s.Value
+			seen = true
 		}
+	}
+	if seen {
+		p.Metrics = m
 	}
 }
 

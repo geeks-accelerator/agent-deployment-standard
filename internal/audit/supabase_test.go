@@ -19,8 +19,12 @@ func sbProject() supabase.Project {
 	return supabase.Project{Ref: sbRef, Name: "alpha-db", Region: "us-west-1", Status: "ACTIVE_HEALTHY", PGVersion: "17.4.1.054",
 		BackupsRead: true, PITR: &no, LastBackup: at.Add(-20 * time.Hour), SSLEnforced: &yes, OpenToAll: &no,
 		Security: &supabase.Lints{}, Performance: &supabase.Lints{},
-		Disk: &supabase.Disk{SizeBytes: 8 << 30, UsedBytes: 1 << 30}, ReadOnly: &no, Compute: &micro, DatabaseBytes: &dbBytes}
+		Disk: &supabase.Disk{SizeBytes: 8 << 30, UsedBytes: 1 << 30}, ReadOnly: &no, Compute: &micro, DatabaseBytes: &dbBytes,
+		Metrics: &supabase.Metrics{MemTotalBytes: 1 << 30, MemAvailableBytes: 600 << 20, SwapTotalBytes: 1 << 30, SwapFreeBytes: 900 << 20,
+			Backends: 6, MaxConnections: 60, LongestXactSeconds: 2, WALSizeMB: 96, CommitsTotal: 2e6, BlocksHitTotal: 3.7e7, BlocksReadTotal: 2928}}
 }
+
+func f64(v float64) *float64 { return &v }
 
 func ip64(n int) *int { return &n }
 
@@ -77,8 +81,8 @@ func TestSupabaseGoodPasses(t *testing.T) {
 			t.Errorf("%s %s: %s (%s)", f.ID, f.Target(), f.Status, f.Reason)
 		}
 	}
-	if n != 10 {
-		t.Errorf("got %d Supabase findings, want 10 (SB-D3 applies to the Free plan only)", n)
+	if n != 14 {
+		t.Errorf("got %d Supabase findings, want 14 (SB-D3 applies to the Free plan only)", n)
 	}
 }
 
@@ -136,6 +140,22 @@ func TestSupabaseRules(t *testing.T) {
 		}}, "SB-D3", Fail},
 		{"Free plan, size unread", sbCase{project: func(p *supabase.Project) { nano := "ci_nano"; p.Compute, p.DatabaseBytes = &nano, nil }}, "SB-D3", NotChecked},
 		{"compute unread", sbCase{project: func(p *supabase.Project) { p.Compute = nil }}, "SB-D3", NotChecked},
+		{"no replication slots", sbCase{}, "SB-D4", Pass},
+		{"a slot 2 GB behind", sbCase{project: func(p *supabase.Project) { p.Metrics.SlotLagBytes = f64(2 << 30) }}, "SB-D4", Warn},
+		{"a slot keeping up", sbCase{project: func(p *supabase.Project) { p.Metrics.SlotLagBytes = f64(1 << 20) }}, "SB-D4", Pass},
+		{"metrics unread", sbCase{project: func(p *supabase.Project) { p.Metrics = nil }}, "SB-P3", NotChecked},
+		{"metrics unread with the CLI", sbCase{source: "cli", project: func(p *supabase.Project) { p.Metrics = nil }}, "SB-D4", NotChecked},
+		{"memory full but no swap is fine", sbCase{project: func(p *supabase.Project) { p.Metrics.MemAvailableBytes = 10 << 20 }}, "SB-P2", Pass},
+		{"swap 80% warns", sbCase{project: func(p *supabase.Project) { p.Metrics.SwapFreeBytes = 200 << 20 }}, "SB-P2", Warn},
+		{"no swap configured", sbCase{project: func(p *supabase.Project) { p.Metrics.SwapTotalBytes, p.Metrics.SwapFreeBytes = 0, 0 }}, "SB-P2", Pass},
+		{"connections 85% warns", sbCase{project: func(p *supabase.Project) { p.Metrics.Backends = 51 }}, "SB-P3", Warn},
+		{"connection limit unread", sbCase{project: func(p *supabase.Project) { p.Metrics.MaxConnections = 0 }}, "SB-P3", NotChecked},
+		{"a transaction open 2 hours", sbCase{project: func(p *supabase.Project) { p.Metrics.LongestXactSeconds = 7200 }}, "SB-P4", Warn},
+		{"long transaction declined", sbCase{project: func(p *supabase.Project) { p.Metrics.LongestXactSeconds = 7200 },
+			values: func(v *Values) {
+				v.Declines = []CentralDecline{{ID: "SB-P4", Target: "alpha", Reason: "a nightly export runs in one transaction"}}
+			}}, "SB-P4", Declined},
+		{"paused skips metrics items", sbCase{project: func(p *supabase.Project) { p.Status = "INACTIVE" }}, "SB-P3", NotChecked},
 		{"disk declined", sbCase{project: func(p *supabase.Project) { p.Disk.UsedBytes = p.Disk.SizeBytes * 95 / 100 },
 			values: func(v *Values) {
 				v.Declines = []CentralDecline{{ID: "SB-D1", Target: "alpha", Reason: "growing it this week"}}
@@ -190,5 +210,20 @@ func TestSupabaseDiskMeasurementsAndBackupAge(t *testing.T) {
 	}
 	if _, why := status(r, "SB-B1"); !strings.Contains(why, "20 hours ago") {
 		t.Errorf("SB-B1's reason should give the backup's age: %q", why)
+	}
+}
+
+func TestSupabaseMetricsMeasurements(t *testing.T) {
+	got := map[string]float64{}
+	for _, m := range sbRun(t, sbCase{}).Measurements {
+		got[m.Name] = m.Value
+	}
+	for _, k := range []string{"connections", "max_connections", "memory_used_pct", "swap_used_pct", "wal_size_mb", "commits_total", "blocks_hit_total", "statement_seconds_total"} {
+		if _, ok := got[k]; !ok {
+			t.Errorf("missing measurement %s", k)
+		}
+	}
+	if _, ok := got["slot_lag_bytes"]; ok {
+		t.Error("no slots, so no slot lag measurement")
 	}
 }

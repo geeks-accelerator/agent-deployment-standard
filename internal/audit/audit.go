@@ -24,7 +24,7 @@ import (
 const SchemaVersion = 2
 
 // StandardVersion is the STANDARD.md version these checks implement.
-const StandardVersion = "0.8"
+const StandardVersion = "0.9"
 
 // Level is how much an item matters.
 type Level string
@@ -259,27 +259,31 @@ func (r *Results) Failed() bool {
 // Values are a fleet's own settings for the standard's adjustable items.
 // Defaults are the public standard's; a fleet's file overrides them.
 type Values struct {
-	HealthPaths          []string          `json:"healthPaths,omitempty"` // empty: any path but "/"
-	HealthTimeoutMin     int               `json:"healthTimeoutMin"`
-	HealthTimeoutMax     int               `json:"healthTimeoutMax"`
-	DrainingMin          int               `json:"drainingMin"`
-	RestartRetriesMin    int               `json:"restartRetriesMin"`
-	AllowedBranches      []string          `json:"allowedBranches"`
-	StaleDays            int               `json:"staleDays"`
-	ApprovalGraceMinutes int               `json:"approvalGraceMinutes"`
-	StuckMinutes         int               `json:"stuckMinutes"`
-	DrillDays            int               `json:"drillDays"`
-	AlertCriticalDays    int               `json:"alertCriticalDays"`
-	AlertHighDays        int               `json:"alertHighDays"`
-	DiskWarnPercent      int               `json:"diskWarnPercent"`         // a volume or database disk this full warns
-	DiskFailPercent      int               `json:"diskFailPercent"`         // and this full fails
-	CrashLoopCount       int               `json:"crashLoopCount"`          // this many crashed deployments in 7 days fail RW-L7
-	ErrorRatePercent     float64           `json:"errorRatePercent"`        // a 5xx share of sampled requests this high warns
-	MemoryWarnPercent    int               `json:"memoryWarnPercent"`       // a memory peak this close to the limit warns
-	PublicRepos          []string          `json:"publicRepos,omitempty"`   // "owner/name"; when set, GH-P2 checks visibility against it
-	Critical             []string          `json:"critical,omitempty"`      // "project/service"
-	SupabaseLinks        map[string]string `json:"supabaseLinks,omitempty"` // Supabase project name -> Railway project, for clones not scanned
-	Declines             []CentralDecline  `json:"declines,omitempty"`
+	HealthPaths            []string          `json:"healthPaths,omitempty"` // empty: any path but "/"
+	HealthTimeoutMin       int               `json:"healthTimeoutMin"`
+	HealthTimeoutMax       int               `json:"healthTimeoutMax"`
+	DrainingMin            int               `json:"drainingMin"`
+	RestartRetriesMin      int               `json:"restartRetriesMin"`
+	AllowedBranches        []string          `json:"allowedBranches"`
+	StaleDays              int               `json:"staleDays"`
+	ApprovalGraceMinutes   int               `json:"approvalGraceMinutes"`
+	StuckMinutes           int               `json:"stuckMinutes"`
+	DrillDays              int               `json:"drillDays"`
+	AlertCriticalDays      int               `json:"alertCriticalDays"`
+	AlertHighDays          int               `json:"alertHighDays"`
+	DiskWarnPercent        int               `json:"diskWarnPercent"`         // a volume or database disk this full warns
+	DiskFailPercent        int               `json:"diskFailPercent"`         // and this full fails
+	CrashLoopCount         int               `json:"crashLoopCount"`          // this many crashed deployments in 7 days fail RW-L7
+	ErrorRatePercent       float64           `json:"errorRatePercent"`        // a 5xx share of sampled requests this high warns
+	MemoryWarnPercent      int               `json:"memoryWarnPercent"`       // a memory peak this close to the limit warns
+	SwapWarnPercent        int               `json:"swapWarnPercent"`         // a Supabase database using this much swap warns
+	ConnectionWarnPercent  int               `json:"connectionWarnPercent"`   // this share of max connections in use warns
+	SlotLagWarnMB          int               `json:"slotLagWarnMB"`           // a replication slot holding this much WAL warns
+	LongTransactionMinutes int               `json:"longTransactionMinutes"`  // a transaction open this long warns
+	PublicRepos            []string          `json:"publicRepos,omitempty"`   // "owner/name"; when set, GH-P2 checks visibility against it
+	Critical               []string          `json:"critical,omitempty"`      // "project/service"
+	SupabaseLinks          map[string]string `json:"supabaseLinks,omitempty"` // Supabase project name -> Railway project, for clones not scanned
+	Declines               []CentralDecline  `json:"declines,omitempty"`
 }
 
 // CentralDecline is a decline kept outside the project's repo, for a repo
@@ -298,6 +302,7 @@ func DefaultValues() Values {
 		AllowedBranches: []string{"main", "master"}, StaleDays: 180, ApprovalGraceMinutes: 60,
 		StuckMinutes: 30, DrillDays: 365, AlertCriticalDays: 7, AlertHighDays: 30,
 		DiskWarnPercent: 80, DiskFailPercent: 90, CrashLoopCount: 3, ErrorRatePercent: 1, MemoryWarnPercent: 80,
+		SwapWarnPercent: 70, ConnectionWarnPercent: 80, SlotLagWarnMB: 1024, LongTransactionMinutes: 60,
 	}
 }
 

@@ -194,3 +194,25 @@ func TestParseMetrics(t *testing.T) {
 		t.Errorf("parse: %+v", got)
 	}
 }
+
+func TestReadMetrics(t *testing.T) {
+	ref := "aaaaaaaaaaaaaaaaaaaa"
+	in := []byte(`node_memory_MemTotal_bytes{supabase_identifier="` + ref + `",service_type="db"} 9.7e+08
+node_memory_MemTotal_bytes{supabase_identifier="` + ref + `-rr-1",service_type="db"} 4.0e+09
+max_connections_connection_count{supabase_identifier="` + ref + `"} 60
+pg_stat_database_num_backends{supabase_identifier="` + ref + `"} 6
+replication_slots_max_lag_bytes{supabase_identifier="` + ref + `"} NaN
+pg_stat_database_deadlocks_total{supabase_identifier="` + ref + `"} 2
+`)
+	p := Project{Ref: ref}
+	readMetrics(in, &p)
+	m := p.Metrics
+	if m == nil || m.MemTotalBytes != 9.7e8 || m.MaxConnections != 60 || m.Backends != 6 || m.DeadlocksTotal != 2 || m.SlotLagBytes != nil {
+		t.Errorf("metrics: %+v (the replica's memory must not win; NaN slot lag means no slots)", m)
+	}
+	q := Project{Ref: ref}
+	readMetrics([]byte("pg_up 1\n"), &q)
+	if q.Metrics != nil {
+		t.Error("a scrape without the kept series leaves Metrics nil")
+	}
+}

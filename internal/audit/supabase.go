@@ -45,7 +45,7 @@ func (c *checker) supabase() {
 			c.add("SB-P1", project, "", subject, Pass, fmt.Sprintf("running, Postgres %d", major), "postgres "+strconv.Itoa(major))
 		}
 		if paused {
-			for _, id := range []string{"SB-A1", "SB-A2", "SB-B1", "SB-B2", "SB-N1", "SB-D1"} {
+			for _, id := range []string{"SB-A1", "SB-A2", "SB-B1", "SB-B2", "SB-N1", "SB-D1", "SB-D4", "SB-P2", "SB-P3", "SB-P4"} {
 				c.add(id, project, "", subject, NotChecked, "the project is paused", "")
 			}
 			continue
@@ -85,6 +85,7 @@ func (c *checker) supabase() {
 
 		c.recorded("SB-T1", project, "", subject, project+":"+subject, "restore")
 		c.disk(project, subject, p, sb.Source)
+		c.dbHealth(project, subject, p, sb.Source)
 		if isLinked {
 			c.colocated(project, subject, p)
 		}
@@ -155,6 +156,86 @@ func (c *checker) disk(project, subject string, p supabase.Project, source strin
 		pct := 100 * *p.DatabaseBytes / freeQuotaBytes
 		c.add("SB-D3", project, "", subject, c.headroom(pct),
 			fmt.Sprintf("the database is %.0f MB of the Free plan's 500 MB (%.0f%%)", *p.DatabaseBytes/(1<<20), pct), band(pct))
+	}
+}
+
+// dbHealth runs SB-D4 and SB-P2 to SB-P4 from the metrics scrape, and
+// records its readings and running totals. The readings are from the moment
+// of the scrape, not averages.
+func (c *checker) dbHealth(project, subject string, p supabase.Project, source string) {
+	m := p.Metrics
+	if m == nil {
+		why := "the metrics scrape couldn't be read"
+		if source == "cli" {
+			why = "disk, compute and metrics need a personal access token"
+		}
+		for _, id := range []string{"SB-D4", "SB-P2", "SB-P3", "SB-P4"} {
+			c.add(id, project, "", subject, NotChecked, why, "")
+		}
+		return
+	}
+	measure := func(name string, v float64) { c.measure(project, "", subject, name, v) }
+	for name, v := range map[string]float64{
+		"connections": m.Backends, "max_connections": m.MaxConnections, "longest_xact_seconds": m.LongestXactSeconds,
+		"wal_size_mb": m.WALSizeMB, "deadlocks_total": m.DeadlocksTotal, "rollbacks_total": m.RollbacksTotal,
+		"commits_total": m.CommitsTotal, "blocks_hit_total": m.BlocksHitTotal, "blocks_read_total": m.BlocksReadTotal,
+		"temp_bytes_total": m.TempBytesTotal, "statements_total": m.StatementsTotal, "statement_seconds_total": m.StatementSecondsTotal,
+	} {
+		measure(name, v)
+	}
+
+	// SB-D4: no replication slot holds WAL.
+	if m.SlotLagBytes == nil {
+		c.add("SB-D4", project, "", subject, Pass, "no replication slots", "no slots")
+	} else {
+		lag := *m.SlotLagBytes
+		measure("slot_lag_bytes", lag)
+		st, value := Pass, "under 100 MB"
+		switch {
+		case lag >= float64(c.v.SlotLagWarnMB)*(1<<20):
+			st, value = Warn, fmt.Sprintf("%d MB or more", c.v.SlotLagWarnMB)
+		case lag >= 100<<20:
+			value = fmt.Sprintf("100 to %d MB", c.v.SlotLagWarnMB)
+		}
+		c.add("SB-D4", project, "", subject, st, fmt.Sprintf("the furthest-behind replication slot holds %.0f MB of WAL", lag/(1<<20)), value)
+	}
+
+	// SB-P2: memory fits the compute, judged by swap as Supabase does.
+	if m.MemTotalBytes <= 0 {
+		c.add("SB-P2", project, "", subject, NotChecked, "memory wasn't in the scrape", "")
+	} else {
+		ram := 100 * (1 - m.MemAvailableBytes/m.MemTotalBytes)
+		swap := 0.0
+		if m.SwapTotalBytes > 0 {
+			swap = 100 * (1 - m.SwapFreeBytes/m.SwapTotalBytes)
+		}
+		measure("memory_used_pct", ram)
+		measure("swap_used_pct", swap)
+		st := Pass
+		if swap >= float64(c.v.SwapWarnPercent) {
+			st = Warn
+		}
+		c.add("SB-P2", project, "", subject, st, fmt.Sprintf("memory %.0f%% used of %.1f GB, swap %.0f%% used, at the scrape", ram, m.MemTotalBytes/(1<<30), swap), "swap "+band(swap))
+	}
+
+	// SB-P3: connections have headroom.
+	if m.MaxConnections <= 0 {
+		c.add("SB-P3", project, "", subject, NotChecked, "the connection limit wasn't in the scrape", "")
+	} else {
+		pct := 100 * m.Backends / m.MaxConnections
+		st := Pass
+		if pct >= float64(c.v.ConnectionWarnPercent) {
+			st = Warn
+		}
+		c.add("SB-P3", project, "", subject, st, fmt.Sprintf("%.0f of %.0f connections in use (%.0f%%) at the scrape", m.Backends, m.MaxConnections, pct), band(pct))
+	}
+
+	// SB-P4: no long-running transaction.
+	limit := float64(c.v.LongTransactionMinutes) * 60
+	if m.LongestXactSeconds >= limit {
+		c.add("SB-P4", project, "", subject, Warn, fmt.Sprintf("a transaction has been open for %.0f minutes", m.LongestXactSeconds/60), fmt.Sprintf("%d minutes or more", c.v.LongTransactionMinutes))
+	} else {
+		c.add("SB-P4", project, "", subject, Pass, fmt.Sprintf("the longest open transaction is %.0f seconds", m.LongestXactSeconds), fmt.Sprintf("under %d minutes", c.v.LongTransactionMinutes))
 	}
 }
 

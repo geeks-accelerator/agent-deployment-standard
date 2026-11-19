@@ -2,7 +2,7 @@
 
 **What it is:** a common standard for how coding agents set up and run deployments on Railway, GitHub, Cloudflare and Supabase. It's built from one fleet's measured configuration and failures, checked against the providers' own documentation (§13), and scored by `deployment-audit`.
 **Scorecard:** `deployment-audit` (see the [README](README.md))
-**Version:** 0.8 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
+**Version:** 0.9 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
 **Last verified:** 2026-11-19
 
 > **Start here**
@@ -401,6 +401,14 @@ Never run `supabase db advisors --linked` from automation: it creates a login ro
 - It fails when the project is paused, unhealthy, or on Postgres older than 15.
 - A paused project that no Railway project uses only warns: delete it, or decline with why it's kept.
 
+SB-P2 to SB-P4 and SB-D4 read the project's metrics scrape. Its values are readings at the moment of the run, not averages, so they catch what's true now; Supabase's own reports show the history.
+
+**SB-P2 Memory fits the compute.** Recommended. *Why: Supabase says swap above 70% means the compute likely doesn't fit the workload, and a starved database slows every query, then may kill processes.* It warns at 70% swap used; the reason gives memory use too. Memory near full on its own is normal: Postgres caches.
+
+**SB-P3 Connections have headroom.** Recommended. *Why: past the limit, new connections are refused, which a deploy or a traffic spike hits first.* It warns when 80% of the database's max connections are in use. Connecting through the pooler (X-5) is the usual fix.
+
+**SB-P4 No long-running transaction.** Recommended. *Why: an open transaction stops vacuum cleaning up after it, so tables bloat and queries slow.* It warns when a transaction has been open for an hour.
+
 **SB-N1 Database connections must use SSL.** Recommended. *Why: without enforcement, a client that forgets `sslmode` sends credentials and data in the clear.* Check that every client connects with SSL before turning it on. The supabase-js client and the REST API already use HTTPS.
 
 **SB-D1 The database disk has headroom.** Required, Supabase projects. *Why: at 95% full Supabase puts the database in read-only mode, and every write fails until there's room.*
@@ -412,7 +420,9 @@ Never run `supabase db advisors --linked` from automation: it creates a login ro
 
 **SB-D3 Free plan databases stay under quota.** Required, Supabase projects on the Free plan. *Why: past the 500 MB quota a Free project goes read-only, and a full disk stops Postgres until the project upgrades.* It warns at 80% of 500 MB and fails at 90%.
 
-Every run records each project's disk and database sizes as measurements, for growth over time. SB-D1 to SB-D3 need a personal access token with the Disk Config, Read-only Mode, Add-ons and Logs permissions (Logs reads the metrics scrape, which gives the database size).
+**SB-D4 No replication slot holds WAL.** Recommended, Supabase projects. *Why: a slot nobody reads keeps every change since it stopped, until the disk fills.* It warns when a slot is 1 GB behind. A project with no slots passes.
+
+Every run records each project's disk and database sizes as measurements, for growth over time, along with the scrape's readings (memory, swap, connections, WAL size, the longest transaction) and its running totals (commits, rollbacks, deadlocks, cache hits and reads, temporary bytes, statements and their time). The totals count from the last stats reset, so the change between two saved runs is what happened in between. SB-D1 to SB-D4 and SB-P2 to SB-P4 need a personal access token with the Disk Config, Read-only Mode, Add-ons and Logs permissions (Logs reads the metrics scrape, which gives the database size).
 
 **SB-C1 config.toml is validated in CI.** Required, repos with `supabase/config.toml`. Checked by test. *Why: a malformed section failed a deploy.* Run `supabase start` or a config check in the CI that already runs on schema changes, not on every push (GH-C1).
 
@@ -622,10 +632,14 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 | SB-B1 | The database is backed up daily | R | Supabase projects | score |
 | SB-B2 | Point-in-time recovery where loss is costly | N | Supabase projects | score |
 | SB-P1 | The project is running on supported Postgres | R | Supabase projects | score |
+| SB-P2 | Memory fits the compute | Rec | Supabase projects | score |
+| SB-P3 | Connections have headroom | Rec | Supabase projects | score |
+| SB-P4 | No long-running transaction | Rec | Supabase projects | score |
 | SB-N1 | Database connections must use SSL | Rec | Supabase projects | score |
 | SB-D1 | The database disk has headroom | R | Supabase projects | score |
 | SB-D2 | Disk autoscale can still grow | Rec | Supabase projects on paid plans | score |
 | SB-D3 | Free plan databases stay under quota | R | Supabase projects on the Free plan | score |
+| SB-D4 | No replication slot holds WAL | Rec | Supabase projects | score |
 | SB-C1 | config.toml is validated in CI | R | repos with supabase/config.toml | test |
 | SB-C2 | Migrations in the repo match production | Rec | repos with supabase/migrations | test |
 | SB-T1 | A restore has been practised | N | Supabase projects | recorded |
