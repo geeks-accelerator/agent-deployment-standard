@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -223,7 +224,8 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	r.opts.Now = now()
-	fleet, problems, err := railway.Collect(ctx, newTransport(), r.opts)
+	var sent requests
+	fleet, problems, err := railway.Collect(ctx, countRailway{newTransport(), &sent.railway}, r.opts)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return nil, fail(stderr, "interrupted")
@@ -240,7 +242,7 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 				}
 			}
 		}
-		gh, ghProblems, err := github.Collect(ctx, newGitHub(), github.TargetsFrom(fleet, explicit), r.opts.Concurrency)
+		gh, ghProblems, err := github.Collect(ctx, countGitHub{newGitHub(), &sent.github}, github.TargetsFrom(fleet, explicit), r.opts.Concurrency)
 		if err != nil {
 			snap.Problems = append(snap.Problems, railway.Problem{Provider: "github", Scope: "github", Message: "not read: " + err.Error()})
 		} else {
@@ -269,7 +271,8 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 		if err != nil {
 			snap.Problems = append(snap.Problems, railway.Problem{Provider: "cloudflare", Scope: "cloudflare", Message: "token not used: " + err.Error()})
 		} else if tok != "" {
-			client = &cloudflare.Client{Token: tok}
+			client = &cloudflare.Client{Token: tok, HTTP: &http.Client{Timeout: 60 * time.Second,
+				Transport: countRoundTrip{http.DefaultTransport, &sent.cloudflare}}}
 		}
 		cf, cfProblems := collectCloudflare(ctx, client, domains, cloudflare.Options{Probe: true, KnownTargets: known})
 		snap.Cloudflare = cf
@@ -283,9 +286,13 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 		} else if tok != "" {
 			src = &supabase.API{Token: tok}
 		}
-		sb, sbProblems := collectSupabase(ctx, src, 4)
+		sb, sbProblems := collectSupabase(ctx, countSupabase{src, &sent.supabase}, 4)
 		snap.Supabase = sb
 		snap.Problems = append(snap.Problems, sbProblems...)
+	}
+	snap.Requests = sent.snapshot()
+	if line := requestLine(snap.Requests); line != "" {
+		fmt.Fprintln(stderr, line)
 	}
 	return snap, 0
 }

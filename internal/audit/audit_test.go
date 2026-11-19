@@ -531,3 +531,17 @@ func TestLiveHealthMeasurements(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestCountsAreMeasured(t *testing.T) {
+	snap := snapshot.Build(fleetOf(good()), nil, nil, at)
+	snap.Requests = map[string]int{"railway": 255, "supabase": 165}
+	got := map[string]float64{}
+	for _, m := range Run(snap, DefaultValues(), nil, at).Measurements {
+		if m.Target() == "" {
+			got[m.Name] = m.Value
+		}
+	}
+	if got["api_requests_railway"] != 255 || got["api_requests_supabase"] != 165 {
+		t.Errorf("fleet-level request measurements: %v", got)
+	}
+}

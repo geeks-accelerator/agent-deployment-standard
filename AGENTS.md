@@ -2,12 +2,12 @@
 
 This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments, scores them against the standard, saves the results over time, and writes text, JSON, Markdown and HTML reports. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
 
-**Status:** v0.11, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
+**Status:** v0.12, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Layout
 
 - `STANDARD.md`: the standard. §13 is the checklist the code must match.
-- `cmd/deployment-audit/`: the CLI. The audit is the default mode; `--snapshot`, `--history` and `--rules` are the others.
+- `cmd/deployment-audit/`: the CLI. `count.go` wraps each provider's transport to count API requests; the snapshot keeps the counts and the audit saves them as fleet-level measurements. The audit is the default mode; `--snapshot`, `--history` and `--rules` are the others.
 - `internal/providers/railway/`: Railway's GraphQL API.
   - `transport.go`: the one request path, either `railway api` with the CLI login, or HTTP with `RAILWAY_API_TOKEN`. Responses are size-capped.
   - `queries.go`: every query. Each one reads; none writes.

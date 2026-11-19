@@ -29,6 +29,9 @@ type Snapshot struct {
 	Repos      []repo.Repo       `json:"repos"`
 	Links      []Link            `json:"links"`
 	Problems   []railway.Problem `json:"problems"`
+	// Requests is how many API requests each provider was sent for this
+	// snapshot, so heavy use shows next to the providers' rate limits.
+	Requests map[string]int `json:"requests,omitempty"`
 }
 
 // Link ties a Railway service to the GitHub repo it deploys from and, when

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0 (2026-11-19)
+
+Request counts. Nothing can newly fail; the standard is unchanged at 0.9.
+
+- **Every read prints how many API requests each provider was sent,** and the snapshot keeps the counts (`requests`). Saved runs record them as fleet-level measurements (`api_requests_railway` and so on), so load shows over time next to each provider's rate limit.
+- Outside-in probes of a fleet's own domains aren't API requests and aren't counted. A rate-limit retry counts once, except Cloudflare's, which is counted per HTTP request.
+
 ## 0.11.0 (2026-11-19)
 
 Slow statements. Nothing can newly fail; the standard is unchanged at 0.9.

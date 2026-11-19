@@ -373,6 +373,9 @@ func Run(snap *snapshot.Snapshot, v Values, rec Recorded, now time.Time) *Result
 	for i := range snap.Repos {
 		c.repos[snap.Repos[i].Path] = &snap.Repos[i]
 	}
+	for provider, n := range snap.Requests {
+		c.measure("", "", "", "api_requests_"+provider, float64(n))
+	}
 	c.railway()
 	c.github()
 	c.cloudflare()
