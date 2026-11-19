@@ -2,7 +2,7 @@
 
 **What it is:** a common standard for how coding agents set up and run deployments on Railway, GitHub, Cloudflare and Supabase. It's built from one fleet's measured configuration and failures, checked against the providers' own documentation (§13), and scored by `deployment-audit`.
 **Scorecard:** `deployment-audit` (see the [README](README.md))
-**Version:** 0.4 (draft). Railway, GitHub and Cloudflare are scored; Supabase is a draft.
+**Version:** 0.5 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
 **Last verified:** 2026-11-19
 
 > **Start here**
@@ -65,6 +65,8 @@ Measured on 2026-11-18 across one fleet of 28 Railway projects, 45 production se
   - **Uploaded services drifted** from their repos (RW-G3).
   - **Variable changes** waited silently for the next deploy (RW-L6).
   - **Pushes held for approval** came from commit authors who weren't members of the Railway workspace (RW-L2).
+- **Supabase databases had backups, but no SSL enforcement.** All 15 projects were healthy on Postgres 17 with a daily backup. None had point-in-time recovery, none enforced SSL, and all accepted connections from any address (SB-B1, SB-B2, SB-N1).
+- **One app crossed the continent for every query:** its Railway service ran in California and its database in Ohio (X-4).
 
 ## 3. Decide what applies
 
@@ -86,6 +88,7 @@ The scorecard sorts every service into a kind:
 - RW-M1 applies to services with a database.
 - GitHub items (§5) apply to every repo a Railway service deploys from. X-7 to X-12 apply to each service built from a repo.
 - Cloudflare items (§6) apply to zones that serve Railway custom domains. X-1 and X-11 apply to each custom domain, and X-3 to each web service behind Cloudflare.
+- Supabase items (§7) apply to every Supabase project the CLI login or token can see. Findings are filed under the Railway project that uses the database, found through a clone's `supabase/.temp/project-ref`, the fleet's `supabaseLinks`, or a matching name. X-4 applies to each linked pair.
 - RW-N1 applies to the services a fleet marks critical.
 
 ## 4. Railway
@@ -356,20 +359,43 @@ These items apply to the zones that serve Railway custom domains. With a read-on
 
 **CF-T1 Automation uses scoped API tokens.** Required. Checked by review. Never use the Global API Key. Give each token only the zones and permissions it needs. The scorecard's own token is read-only.
 
-## 7. Supabase (draft, scored in v4)
+## 7. Supabase
 
-Planned:
-- the Security Advisor reports no errors, read through the Management API (SB-A1);
-- Performance Advisor (SB-A2);
-- `config.toml` validated in CI (SB-C1);
-- migrations match production (SB-C2);
-- daily backups (SB-B1);
-- point-in-time recovery where loss is costly (SB-B2);
-- not paused, on supported Postgres (SB-P1);
-- SSL enforcement (SB-N1);
-- a recorded restore (SB-T1).
+These items apply to every Supabase project the scorecard can see. It reads them two ways:
+- **With a personal access token,** through the Management API with GET requests only, advisors included.
+- **Without one,** through the `supabase` CLI's read-only commands under the person's own login: `projects list`, `backups list`, `ssl-enforcement get` and `network-restrictions get`. The advisors then report "not checked".
+
+Never run `supabase db advisors --linked` from automation: it creates a login role in the database.
+
+**SB-A1 The Security Advisor reports no errors.** Required, Supabase projects. *Why: its errors are exposures, such as a public table with no row-level security that anyone with the anon key can read or write.* Errors fail and warnings warn. The advisor endpoints are experimental, so an unread advisor reports "not checked".
+
+**SB-A2 The Performance Advisor reports no errors.** Recommended. *Why: an unindexed foreign key or a duplicate index slows every query that touches it.* Errors fail and warnings warn.
+
+**SB-B1 The database is backed up daily.** Required. *Why: without a backup, one bad migration or deleted row is permanent.*
+- It passes with a completed backup in the last 48 hours, or with point-in-time recovery on.
+- The Free plan keeps no backups. A project on it runs its own scheduled `pg_dump` to storage it owns and declines this in writing, saying where the dump goes.
+
+**SB-B2 Point-in-time recovery where loss is costly.** Next level. *Why: a daily backup can lose up to a day of writes.* Worth it for data users create that can't be recreated, such as payments, messages and uploads.
+
+**SB-P1 The project is running on supported Postgres.** Required. *Why: a paused project takes its app down, and old Postgres stops getting security fixes.*
+- It fails when the project is paused, unhealthy, or on Postgres older than 15.
+- A paused project that no Railway project uses only warns: delete it, or decline with why it's kept.
+
+**SB-N1 Database connections must use SSL.** Recommended. *Why: without enforcement, a client that forgets `sslmode` sends credentials and data in the clear.* Check that every client connects with SSL before turning it on. The supabase-js client and the REST API already use HTTPS.
+
+**SB-C1 config.toml is validated in CI.** Required, repos with `supabase/config.toml`. Checked by test. *Why: a malformed section failed a deploy.* Run `supabase start` or a config check in the CI that already runs on schema changes, not on every push (GH-C1).
+
+**SB-C2 Migrations in the repo match production.** Recommended, repos with `supabase/migrations`. Checked by test. *Why: a migration applied by hand, or one never applied, makes the next deploy fail or drift.* Compare `supabase migration list` against the linked project before deploying a schema change (RW-M1).
+
+**SB-T1 A restore has been practised.** Next level. Checked by recorded. Restore a backup into a new project, check the data, and record the date. A backup that's never been restored isn't known to work.
 
 ## 8. Cross-provider
+
+**X-4 Railway services run near their Supabase database.** Recommended, Railway projects using Supabase. *Why: every query pays the round trip, so a database across the continent adds tens of milliseconds to each one, and more to a page that makes several.*
+- Regions count as near when they're in the same area: US West (Railway `us-west*`, Supabase `us-west-1` and `us-west-2`), US East (`us-east*`; `us-east-1`, `us-east-2`, `ca-central-1`), Europe, and Southeast Asia.
+- A service placed in another region on purpose, such as a monitor, is declined in writing.
+
+**X-5 Services reach Postgres through the pooler.** Recommended, Railway services using Supabase. Checked by review. *Why: each deploy and replica opens its own connections, and a direct connection string runs out of slots under load.* Use the Supavisor pooler string (port 6543, transaction mode) for app traffic, and the direct string only for migrations.
 
 **X-6 No secret-looking variable reaches a client build.** Required, every service. *Why: a variable with a public prefix (`NEXT_PUBLIC_`, `VITE_`, `PUBLIC_`, `EXPO_PUBLIC_`) is compiled into code anyone can download.*
 - The scorecard checks variable **names** only: a public prefix together with `SERVICE_ROLE`, `SECRET`, `PRIVATE` or `PASSWORD`.
@@ -404,10 +430,6 @@ RW-L1 doesn't catch any of them, because nothing failed.
 - The scorecard compares the live deployment's commit with the branch head through GitHub, and fails only when a newer commit changed a file the service's watch patterns cover.
 - With no patterns, a service with a root directory watches that directory; any other service watches every file.
 - Deployments that aren't live yet are left to RW-L1 to RW-L3.
-
-Planned:
-
-- **v4 (Supabase):** Railway and Supabase run in the same region (X-4); services reach Postgres through the pooler (X-5).
 
 ## 9. Considered and left out
 
@@ -559,9 +581,20 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 | CF-K2 | robots.txt changes are purged | Rec | zones serving Railway domains | review |
 | CF-E1 | Development Mode is off | Rec | zones serving Railway domains | score |
 | CF-T1 | Automation uses scoped API tokens | R | Cloudflare accounts | review |
+| SB-A1 | The Security Advisor reports no errors | R | Supabase projects | score |
+| SB-A2 | The Performance Advisor reports no errors | Rec | Supabase projects | score |
+| SB-B1 | The database is backed up daily | R | Supabase projects | score |
+| SB-B2 | Point-in-time recovery where loss is costly | N | Supabase projects | score |
+| SB-P1 | The project is running on supported Postgres | R | Supabase projects | score |
+| SB-N1 | Database connections must use SSL | Rec | Supabase projects | score |
+| SB-C1 | config.toml is validated in CI | R | repos with supabase/config.toml | test |
+| SB-C2 | Migrations in the repo match production | Rec | repos with supabase/migrations | test |
+| SB-T1 | A restore has been practised | N | Supabase projects | recorded |
 | X-1 | Railway custom domains are proxied to their target | R | Railway custom domains | score |
 | X-2 | No DNS record points at a Railway target that's gone | R | zones serving Railway domains | score |
 | X-3 | Cloudflare doesn't cache the health check | R | web services behind Cloudflare | score |
+| X-4 | Railway services run near their Supabase database | Rec | Railway projects using Supabase | score |
+| X-5 | Services reach Postgres through the pooler | Rec | Railway services using Supabase | review |
 | X-6 | No secret-looking variable reaches a client build | R | every service | score |
 | X-7 | Railway's CI wait is backed by required checks | Rec | services that wait for CI | score |
 | X-8 | The source repo and deploy branch exist, unarchived | R | services built from a repo | score |
@@ -579,4 +612,6 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 - Railway, Working with domains: for Cloudflare-proxied custom domains use SSL/TLS mode Full; strict won't work as intended. https://docs.railway.com/networking/domains/working-with-domains (read 2026-11-19)
 - Cloudflare API v4: `zones`, `zones/{id}/settings`, `dnssec`, `dns_records`, `rulesets/phases/http_request_cache_settings/entrypoint`, GET only; Cloudflare's published IP ranges, https://www.cloudflare.com/ips/ (read 2026-11-19)
 - Railway `deploymentTriggers` (`checkSuites`, branch, repository), read through `railway api`. (read 2026-11-19)
+- Supabase Management API: `v1/projects`, `database/backups`, `ssl-enforcement`, `network-restrictions`, `advisors/security` and `advisors/performance` (the last two experimental), GET only. https://supabase.com/docs/reference/api (read 2026-11-19)
+- Supabase CLI: `projects list`, `backups list`, `ssl-enforcement get`, `network-restrictions get` with `-o json`; `db advisors --linked` creates a login role, so it's left out. (read 2026-11-19)
 - GitHub, plan features for private repositories (branch protection, rulesets, secret scanning, code scanning), read through the REST API's answers for free and Team orgs. (read 2026-11-18)

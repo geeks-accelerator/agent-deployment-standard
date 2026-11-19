@@ -11,6 +11,7 @@ import (
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/cloudflare"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/github"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/railway"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/supabase"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/repo"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/version"
 )
@@ -24,6 +25,7 @@ type Snapshot struct {
 	Railway    *railway.Fleet    `json:"railway,omitempty"`
 	GitHub     *github.Fleet     `json:"github,omitempty"`
 	Cloudflare *cloudflare.Fleet `json:"cloudflare,omitempty"`
+	Supabase   *supabase.Fleet   `json:"supabase,omitempty"`
 	Repos      []repo.Repo       `json:"repos"`
 	Links      []Link            `json:"links"`
 	Problems   []railway.Problem `json:"problems"`

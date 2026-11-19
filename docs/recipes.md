@@ -119,3 +119,23 @@ Each Railway custom domain is a **proxied** (orange cloud) CNAME to the target R
 ## RW-V2: a volume backup schedule
 
 In the Railway dashboard: the service, then **Volumes**, then **Backups**, then add a daily schedule. Then restore once into a scratch service and record the date (RW-V3).
+
+## SB-N1, X-5: how a Railway service connects to Supabase
+
+- **App traffic** uses the pooler (Supavisor) string from the project's **Connect** panel: transaction mode, port 6543. Each deploy and replica then shares a small set of database connections.
+- **Migrations** use the direct string (port 5432), because transaction mode doesn't keep session state.
+- **SSL:** add `sslmode=require` to both strings, deploy, check the logs for connection errors, then turn on **Enforce SSL** under the project's **Database** settings.
+
+## SB-B1: backups on the Free plan
+
+The Free plan keeps no backups. Run a daily dump from a Railway cron service to storage you own, then decline SB-B1 in the project's stub with where the dumps go:
+
+```
+pg_dump "$DIRECT_DATABASE_URL" --format=custom --no-owner --file=/tmp/db.dump
+```
+
+Restore one into a scratch project, check the data, and record the date (SB-T1).
+
+## X-4: putting services near the database
+
+Pick the Railway region in the same area as the Supabase project (STANDARD.md, X-4). Railway can move a service's region in its settings with a redeploy. Moving a Supabase project means a new project and a restore, so it's usually the service that moves.

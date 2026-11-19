@@ -22,6 +22,7 @@ import (
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/cloudflare"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/github"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/railway"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/supabase"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/repo"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/report"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/snapshot"
@@ -38,12 +39,17 @@ Usage:
   deployment-audit --version | --help
 
 Read options:
-  --providers LIST      providers to read (default "railway,github,cloudflare")
+  --providers LIST      providers to read (default "railway,github,cloudflare,supabase")
   --cloudflare-token-file FILE
                         a read-only Cloudflare API token (default
                         ~/.config/deployment-audit/cloudflare-token, chmod 600;
                         or CLOUDFLARE_API_TOKEN). Without one, domains are only
                         probed from outside.
+  --supabase-token-file FILE
+                        a Supabase personal access token (default
+                        ~/.config/deployment-audit/supabase-token, chmod 600;
+                        or SUPABASE_ACCESS_TOKEN). Without one, the supabase
+                        CLI's read-only commands are used, and advisors aren't read.
   --workspace NAME      one Railway workspace (name or ID); default: all
   --project NAME        one Railway project (name or ID); default: all
   --env NAME            environment to read (default "production")
@@ -77,6 +83,7 @@ var (
 	newTransport      = railway.FromEnv
 	newGitHub         = github.FromEnv
 	collectCloudflare = cloudflare.Collect
+	collectSupabase   = supabase.Collect
 	now               = time.Now
 )
 
@@ -115,6 +122,7 @@ func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 type readFlags struct {
 	providers string
 	cfToken   string
+	sbToken   string
 	opts      railway.Options
 	repos     multi
 	under     string
@@ -122,7 +130,8 @@ type readFlags struct {
 }
 
 func (r *readFlags) register(fs *flag.FlagSet) {
-	fs.StringVar(&r.providers, "providers", "railway,github,cloudflare", "")
+	fs.StringVar(&r.providers, "providers", "railway,github,cloudflare,supabase", "")
+	fs.StringVar(&r.sbToken, "supabase-token-file", "", "")
 	fs.StringVar(&r.cfToken, "cloudflare-token-file", "", "")
 	fs.StringVar(&r.opts.Workspace, "workspace", "", "")
 	fs.StringVar(&r.opts.Project, "project", "", "")
@@ -181,8 +190,8 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 		return &s, 0
 	}
 	for _, p := range strings.Split(r.providers, ",") {
-		if p = strings.TrimSpace(p); p != "railway" && p != "github" && p != "cloudflare" && p != "" {
-			return nil, fail(stderr, "--providers: unknown provider %q (railway, github, cloudflare)", p)
+		if p = strings.TrimSpace(p); p != "railway" && p != "github" && p != "cloudflare" && p != "supabase" && p != "" {
+			return nil, fail(stderr, "--providers: unknown provider %q (railway, github, cloudflare, supabase)", p)
 		}
 	}
 	if !strings.Contains(","+r.providers+",", ",railway,") {
@@ -264,6 +273,18 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 		cf, cfProblems := collectCloudflare(ctx, client, domains, cloudflare.Options{Probe: true, KnownTargets: known})
 		snap.Cloudflare = cf
 		snap.Problems = append(snap.Problems, cfProblems...)
+	}
+	if strings.Contains(","+r.providers+",", ",supabase,") {
+		var src supabase.Source = &supabase.CLI{}
+		tok, err := supabase.Token(r.sbToken)
+		if err != nil {
+			snap.Problems = append(snap.Problems, railway.Problem{Provider: "supabase", Scope: "supabase", Message: "token not used: " + err.Error()})
+		} else if tok != "" {
+			src = &supabase.API{Token: tok}
+		}
+		sb, sbProblems := collectSupabase(ctx, src, 4)
+		snap.Supabase = sb
+		snap.Problems = append(snap.Problems, sbProblems...)
 	}
 	return snap, 0
 }

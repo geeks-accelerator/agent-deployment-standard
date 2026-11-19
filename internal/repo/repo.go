@@ -31,6 +31,9 @@ type Repo struct {
 	BuildIgnore  string       `json:"buildIgnore,omitempty"`  // .dockerignore or .railwayignore at the root
 	DocsOrData   []string     `json:"docsOrData,omitempty"`   // top-level docs/ or data/ folders the build context would carry
 
+	// SupabaseRef is the project this clone is linked to (supabase/.temp/project-ref).
+	SupabaseRef string `json:"supabaseRef,omitempty"`
+
 	// GitHub inputs.
 	WorkflowFiles     []Workflow        `json:"workflowFiles,omitempty"`
 	DependabotEntries []DependabotEntry `json:"dependabotEntries,omitempty"`
@@ -142,6 +145,9 @@ func Scan(path string) (Repo, error) {
 	if err == nil {
 		r.Stub = findStub(abs)
 		r.readWorkflows()
+		if v := firstLine(filepath.Join(abs, "supabase", ".temp", "project-ref")); len(v) == 20 && strings.Trim(v, "abcdefghijklmnopqrstuvwxyz") == "" {
+			r.SupabaseRef = v
+		}
 	}
 	return r, err
 }

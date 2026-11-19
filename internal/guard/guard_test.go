@@ -161,7 +161,9 @@ func TestGitHubOnlyGets(t *testing.T) {
 	write := regexp.MustCompile(`http\.Method(Post|Put|Patch|Delete)|"--method",\s*"(POST|PUT|PATCH|DELETE)"|-X\s*(POST|PUT|PATCH|DELETE)`)
 	files, _ := filepath.Glob(filepath.Join(root, "internal/providers/github/*.go"))
 	cf, _ := filepath.Glob(filepath.Join(root, "internal/providers/cloudflare/*.go"))
+	sb, _ := filepath.Glob(filepath.Join(root, "internal/providers/supabase/*.go"))
 	files = append(files, cf...)
+	files = append(files, sb...)
 	if len(files) < 2 {
 		t.Fatal("no GitHub or Cloudflare provider source found")
 	}
@@ -172,6 +174,10 @@ func TestGitHubOnlyGets(t *testing.T) {
 		b, _ := os.ReadFile(f)
 		if write.Match(b) {
 			t.Errorf("%s sends a write request; providers only read", f)
+		}
+		// The Supabase CLI path may only run read-only subcommands.
+		if strings.Contains(f, "supabase") && regexp.MustCompile(`"(update|delete|create|push|reset|link|advisors|login)"`).Match(b) {
+			t.Errorf("%s names a Supabase CLI subcommand that writes (or db advisors, which creates a login role)", f)
 		}
 		if strings.Contains(string(b), "secret-scanning/alerts") && !strings.Contains(string(b), "hide_secret=true") {
 			t.Errorf("%s reads secret-scanning alerts without hide_secret=true", f)

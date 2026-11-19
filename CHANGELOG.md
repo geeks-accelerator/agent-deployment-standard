@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 (2026-11-19)
+
+Supabase is scored. **Can newly fail:** SB-A1, SB-B1 and SB-P1 (required), and SB-A2, SB-N1 and X-4 (recommended). Standard version 0.5.
+
+- **The Supabase provider** reads every project the login can see: status, Postgres version, backups and point-in-time recovery, SSL enforcement and network restrictions. With a personal access token it reads the Management API, GET only, and the Security and Performance Advisors. Without one it runs the `supabase` CLI's read-only commands, and the advisors report "not checked".
+- **Linking:** a Supabase project's findings are filed under the Railway project that uses it, through a clone's `supabase/.temp/project-ref`, the new `supabaseLinks` fleet value, or a name that matches ignoring punctuation. An unlinked project is filed under its own name.
+- **New items:** SB-A1, SB-A2, SB-B1, SB-B2 (next level), SB-P1, SB-N1, SB-T1 (recorded), X-4 (scored); SB-C1 (required, test), SB-C2 (test) and X-5 (review) are listed on every run.
+- **Guard:** the Supabase package may not name a CLI subcommand that writes, or `db advisors`, which creates a login role.
+- **The CLI runs in an empty temporary directory,** because `supabase` caches the project it's asked about in `./supabase/.temp`. Run from inside a repo, it would otherwise leave that file there.
+
 ## 0.4.2 (2026-11-19)
 
 Nothing can newly fail. Reports now name the standard version correctly (0.4); they said 0.1. A guard test keeps `audit.StandardVersion` equal to STANDARD.md's `**Version:**` line.

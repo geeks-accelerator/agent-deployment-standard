@@ -21,7 +21,7 @@ import (
 const SchemaVersion = 1
 
 // StandardVersion is the STANDARD.md version these checks implement.
-const StandardVersion = "0.4"
+const StandardVersion = "0.5"
 
 // Level is how much an item matters.
 type Level string
@@ -183,21 +183,22 @@ func (r *Results) Failed() bool {
 // Values are a fleet's own settings for the standard's adjustable items.
 // Defaults are the public standard's; a fleet's file overrides them.
 type Values struct {
-	HealthPaths          []string         `json:"healthPaths,omitempty"` // empty: any path but "/"
-	HealthTimeoutMin     int              `json:"healthTimeoutMin"`
-	HealthTimeoutMax     int              `json:"healthTimeoutMax"`
-	DrainingMin          int              `json:"drainingMin"`
-	RestartRetriesMin    int              `json:"restartRetriesMin"`
-	AllowedBranches      []string         `json:"allowedBranches"`
-	StaleDays            int              `json:"staleDays"`
-	ApprovalGraceMinutes int              `json:"approvalGraceMinutes"`
-	StuckMinutes         int              `json:"stuckMinutes"`
-	DrillDays            int              `json:"drillDays"`
-	AlertCriticalDays    int              `json:"alertCriticalDays"`
-	AlertHighDays        int              `json:"alertHighDays"`
-	PublicRepos          []string         `json:"publicRepos,omitempty"` // "owner/name"; when set, GH-P2 checks visibility against it
-	Critical             []string         `json:"critical,omitempty"`    // "project/service"
-	Declines             []CentralDecline `json:"declines,omitempty"`
+	HealthPaths          []string          `json:"healthPaths,omitempty"` // empty: any path but "/"
+	HealthTimeoutMin     int               `json:"healthTimeoutMin"`
+	HealthTimeoutMax     int               `json:"healthTimeoutMax"`
+	DrainingMin          int               `json:"drainingMin"`
+	RestartRetriesMin    int               `json:"restartRetriesMin"`
+	AllowedBranches      []string          `json:"allowedBranches"`
+	StaleDays            int               `json:"staleDays"`
+	ApprovalGraceMinutes int               `json:"approvalGraceMinutes"`
+	StuckMinutes         int               `json:"stuckMinutes"`
+	DrillDays            int               `json:"drillDays"`
+	AlertCriticalDays    int               `json:"alertCriticalDays"`
+	AlertHighDays        int               `json:"alertHighDays"`
+	PublicRepos          []string          `json:"publicRepos,omitempty"`   // "owner/name"; when set, GH-P2 checks visibility against it
+	Critical             []string          `json:"critical,omitempty"`      // "project/service"
+	SupabaseLinks        map[string]string `json:"supabaseLinks,omitempty"` // Supabase project name -> Railway project, for clones not scanned
+	Declines             []CentralDecline  `json:"declines,omitempty"`
 }
 
 // CentralDecline is a decline kept outside the project's repo, for a repo
@@ -277,6 +278,7 @@ func Run(snap *snapshot.Snapshot, v Values, rec Recorded, now time.Time) *Result
 	c.railway()
 	c.github()
 	c.cloudflare()
+	c.supabase()
 	c.applyDeclines()
 
 	res := &Results{
@@ -293,6 +295,9 @@ func Run(snap *snapshot.Snapshot, v Values, rec Recorded, now time.Time) *Result
 	}
 	if snap.Cloudflare != nil {
 		res.Providers = append(res.Providers, "cloudflare")
+	}
+	if snap.Supabase != nil {
+		res.Providers = append(res.Providers, "supabase")
 	}
 	sort.SliceStable(res.Findings, func(i, j int) bool {
 		a, b := res.Findings[i], res.Findings[j]

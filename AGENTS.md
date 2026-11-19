@@ -2,7 +2,7 @@
 
 This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments, scores them against the standard, saves the results over time, and writes text, JSON, Markdown and HTML reports. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
 
-**Status:** v0.4, pre-release and private. Railway, GitHub and Cloudflare are scored. Supabase is a draft in STANDARD.md.
+**Status:** v0.5, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Layout
 
@@ -19,7 +19,10 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
   - Reads zones, settings, DNSSEC, DNS records and cache rules. Zone IDs are kept out of the snapshot.
   - Also probes each domain from outside: DNS, HTTP-to-HTTPS, HSTS, TLS 1.1.
   - The token comes from `CLOUDFLARE_API_TOKEN` or a chmod-600 file, and is never printed.
-- `internal/repo/`: reads a local clone: Railway config files and IaC variable ownership, the pointer stub and its declines, the GitHub remote. `Discover` powers `--repos-under`.
+- `internal/providers/supabase/`: Supabase, GET only.
+  - With a personal access token, the Management API, advisors included. Without one, the `supabase` CLI's `list` and `get` commands under the person's login, with no advisors.
+  - A guard test fails if the package names a CLI subcommand that writes.
+- `internal/repo/`: reads a local clone: Railway config files and IaC variable ownership, the linked Supabase project (`supabase/.temp/project-ref`), the pointer stub and its declines, the GitHub remote. `Discover` powers `--repos-under`.
 - `internal/classify/`: service kinds (STANDARD.md §3).
 - `internal/snapshot/`: joins providers and links each service to its clone.
 - `internal/audit/`:
@@ -27,6 +30,7 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
   - `railway.go`: the Railway checks;
   - `github.go`: the GitHub checks and X-7, X-8, X-9 and X-12;
   - `cloudflare.go`: the Cloudflare checks and X-1, X-2, X-3 and X-11;
+  - `supabase.go`: the Supabase checks and X-4, filed under the Railway project that uses each database;
   - `audit.go`: findings, scores, declines, fleet values and recorded drills.
 - `internal/history/`: results files (`--save`, skip-if-unchanged), timelines and `Compare`.
 - `internal/report/`: text, Markdown matrix, and the HTML report (`report.html.tmpl`, embedded).

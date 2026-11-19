@@ -13,6 +13,7 @@ import (
 
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/audit"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/railway"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/providers/supabase"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/snapshot"
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/version"
 )
@@ -28,6 +29,10 @@ func (n noNetwork) Query(context.Context, string, map[string]any) (*railway.Resp
 func setup(t *testing.T) string {
 	t.Helper()
 	newTransport = func() railway.Transport { return noNetwork{t} }
+	collectSupabase = func(context.Context, supabase.Source, int) (*supabase.Fleet, []railway.Problem) {
+		t.Error("a test tried to reach Supabase")
+		return nil, nil
+	}
 	at := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 	now = func() time.Time { return at }
 	ten := 10

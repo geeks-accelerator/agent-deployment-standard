@@ -2,7 +2,7 @@
 
 **A deployment standard your coding agents follow: Railway, GitHub, Cloudflare and Supabase.** It comes with a read-only scorecard, `deployment-audit`, that checks your live deployments against it, tracks findings over time, and writes a report you can open in a browser.
 
-> **Status: pre-release (v0.4).** Railway, GitHub and Cloudflare are scored. Supabase is a draft in [STANDARD.md](STANDARD.md).
+> **Status: pre-release (v0.5).** Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Quick start
 
@@ -18,6 +18,8 @@ For Cloudflare, create a **read-only** API token:
 - **Zone resources:** all zones in the account.
 
 Save it to `~/.config/deployment-audit/cloudflare-token` and `chmod 600` the file, or set `CLOUDFLARE_API_TOKEN`. Without a token, each custom domain is still probed from outside: HTTPS redirect, HSTS, TLS 1.1, and whether it's proxied.
+
+For Supabase, it runs the `supabase` CLI's read-only commands under your existing login: projects, backups, SSL enforcement and network restrictions. To read the Security and Performance Advisors too, save a personal access token to `~/.config/deployment-audit/supabase-token` (`chmod 600`) or set `SUPABASE_ACCESS_TOKEN`. Supabase's tokens can't be scoped, so the scorecard only ever sends GET requests with it.
 
 ```
 Agent Deployment Standard 0.1: production, [n] projects, [n] services  (deployment-audit v0.1.0, [time])
@@ -59,8 +61,9 @@ deployment-audit --rules                                 every item, level and h
 
 | Option | What it does |
 |---|---|
-| `--providers` | `railway,github,cloudflare` (the default), or any subset including `railway` |
+| `--providers` | `railway,github,cloudflare,supabase` (the default), or any subset including `railway` |
 | `--cloudflare-token-file` | where the read-only Cloudflare token is (default `~/.config/deployment-audit/cloudflare-token`) |
+| `--supabase-token-file` | where a Supabase personal access token is (default `~/.config/deployment-audit/supabase-token`); without one, the `supabase` CLI is used |
 | `--workspace`, `--project` | narrow the read to one Railway workspace or project |
 | `--env NAME` | the environment to score (default `production`) |
 | `--repo PATH`, `--repos-under DIR` | read local clones for config files and the pointer stub |
@@ -79,8 +82,8 @@ Exit codes:
 
 ## Safe to run
 
-- **It only reads.** Every Railway call is a GraphQL query, and every GitHub call is a GET. Guard tests fail the build if a write appears in the source.
-- **It never reads a secret.** Secret-scanning alerts are counted with `hide_secret=true`, so their values are never read. The Cloudflare token is read from its file or the environment, never printed, and refused if the file is readable by others.
+- **It only reads.** Every Railway call is a GraphQL query, and every GitHub, Cloudflare and Supabase call is a GET. The `supabase` CLI runs only `list` and `get` commands, never `db advisors --linked`, which creates a login role. Guard tests fail the build if a write appears in the source.
+- **It never reads a secret.** Secret-scanning alerts are counted with `hide_secret=true`, so their values are never read. The Cloudflare and Supabase tokens are read from their files or the environment, never printed, and refused if the file is readable by others.
 - **Outside-in probes are light:** three requests per custom domain, with no redirects followed.
 - **It never reads secrets.** Variables are read by name only, and the API answer it uses has no value field. Commit messages are dropped.
 - **It uses your existing login.** It never handles or reads the `railway` CLI's token file.
@@ -97,7 +100,7 @@ Railway, GitHub, Cloudflare and Supabase, and nothing else. It isn't tested agai
 | Tool | Use it with this |
 |---|---|
 | `railway config plan` | compares your repo's IaC with live config; this scores what's live against a standard, fleet-wide |
-| Supabase Advisors | the Supabase section (v4) reports their findings rather than reimplementing them |
+| Supabase Advisors | SB-A1 and SB-A2 report their findings rather than reimplementing them |
 | OpenSSF Scorecard | deeper supply-chain checks per repo; the GitHub section (v2) covers what deployments depend on |
 
 ## Where it comes from
