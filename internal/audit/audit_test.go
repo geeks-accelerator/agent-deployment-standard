@@ -545,3 +545,37 @@ func TestRequestCountsAreMeasured(t *testing.T) {
 		t.Errorf("fleet-level request measurements: %v", got)
 	}
 }
+
+func TestDrainingVariable(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*railway.ServiceInstance)
+		want   Status
+		value  string
+		reason string
+	}{
+		{"setting only", nil, Pass, "30", "drains for 30 s"},
+		{"variable only warns", func(s *railway.ServiceInstance) {
+			s.DrainingSeconds = nil
+			s.VariableNames = append(s.VariableNames, drainingVar)
+		}, Warn, "variable", "can't read"},
+		{"neither fails", func(s *railway.ServiceInstance) { s.DrainingSeconds = nil }, Fail, "unset", "no draining time"},
+		{"both: scored by the setting, with a note", func(s *railway.ServiceInstance) {
+			s.VariableNames = append(s.VariableNames, drainingVar)
+		}, Pass, "30", "two sources"},
+		{"both, setting too short", func(s *railway.ServiceInstance) {
+			s.DrainingSeconds = ip(10)
+			s.VariableNames = append(s.VariableNames, drainingVar)
+		}, Fail, "10", "two sources"},
+	}
+	for _, c := range cases {
+		s := good()
+		if c.mutate != nil {
+			c.mutate(&s)
+		}
+		f, _ := find(runOn(fleetOf(s), nil, DefaultValues()), "RW-R4", "web")
+		if f.Status != c.want || f.Value != c.value || !strings.Contains(f.Reason, c.reason) {
+			t.Errorf("%s: %s %q (%s), want %s %q containing %q", c.name, f.Status, f.Value, f.Reason, c.want, c.value, c.reason)
+		}
+	}
+}

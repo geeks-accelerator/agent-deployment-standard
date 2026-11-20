@@ -5,4 +5,4 @@ package version
 // Version is the scorecard's semantic version. A new required item, or a
 // stricter one, is a major version: adopters pin a major version, and a new
 // failure shouldn't reach them unannounced.
-const Version = "0.12.0"
+const Version = "0.12.1"

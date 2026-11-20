@@ -173,6 +173,7 @@ The scorecard sorts every service into a kind:
 
 **RW-R4 Services that do work drain for at least 30 seconds.** Recommended, web, worker and cron services. *Why: without draining, requests and jobs in flight during a deploy are cut off. Railway documents no default, and one worker lost every interrupted run for months.*
 - Set `drainingSeconds` explicitly on every service that does work, longer than the code's own shutdown deadline. A test can compare the two.
+- Use the setting, not the `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` variable. Railway reads both, but the variable doesn't show in the service's settings and the scorecard never reads variable values, so a service drained only by the variable warns. With both set, the setting is scored and the reason notes the second source (principle 1).
 
 **RW-R5 Draining covers the longest request.** Recommended, web services that stream or accept uploads. Checked by review. *Why: an upload or a streamed response longer than the draining window is cut off by every deploy.*
 

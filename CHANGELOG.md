@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.1 (2026-11-20)
+
+Nothing can newly fail. RW-R4 now warns, instead of failing as "unset", when a service's draining time is set only by the `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` variable: Railway reads it, but it doesn't show in the service's settings and the scorecard reads variable names, never values. With the variable and the setting both set, the setting is scored and the reason names the second source.
+
 ## 0.12.0 (2026-11-19)
 
 Request counts. Nothing can newly fail; the standard is unchanged at 0.9.

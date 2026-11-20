@@ -249,15 +249,22 @@ func (c *checker) service(project, rawProject string, s railway.ServiceInstance,
 		}
 	}
 	if web || kind == classify.Worker || kind == classify.Cron {
+		byVar := contains(s.VariableNames, drainingVar)
+		also := ""
+		if byVar {
+			also = "; a " + drainingVar + " variable is also set, so there are two sources"
+		}
 		switch d := s.DrainingSeconds; {
+		case d == nil && byVar:
+			add("RW-R4", Warn, "draining is set only by the "+drainingVar+" variable, which the audit can't read (it reads variable names, never values); set drainingSeconds instead, so it's one setting that can be checked", "variable")
 		case d == nil && web:
 			add("RW-R4", Fail, "no draining time set, so requests in flight during a deploy can fail", "unset")
 		case d == nil:
 			add("RW-R4", Fail, "no draining time set, so work in progress is cut off by every deploy", "unset")
 		case *d < c.v.DrainingMin:
-			add("RW-R4", Fail, fmt.Sprintf("drains for %d s, less than %d s", *d, c.v.DrainingMin), fmt.Sprint(*d))
+			add("RW-R4", Fail, fmt.Sprintf("drains for %d s, less than %d s%s", *d, c.v.DrainingMin, also), fmt.Sprint(*d))
 		default:
-			add("RW-R4", Pass, fmt.Sprintf("drains for %d s", *d), fmt.Sprint(*d))
+			add("RW-R4", Pass, fmt.Sprintf("drains for %d s%s", *d, also), fmt.Sprint(*d))
 		}
 	}
 
@@ -798,6 +805,11 @@ func (c *checker) health(project string, s railway.ServiceInstance, web bool) {
 		add("RW-L10", st, fmt.Sprintf("memory peaked at %.2f of %.0f GB (%.0f%%) over %d days", u.MemoryPeakGB, u.MemoryLimitGB, pct, u.Days), band(pct))
 	}
 }
+
+// drainingVar is the variable Railway also reads for the draining time. It
+// doesn't show in the service's drainingSeconds setting, and its value is
+// never read, so the audit can only see that it's there.
+const drainingVar = "RAILWAY_DEPLOYMENT_DRAINING_SECONDS"
 
 // errorBand is a failure rate's band: "none", "under 1%", "1 to 5%" or "5% or more".
 func errorBand(pct float64) string {
