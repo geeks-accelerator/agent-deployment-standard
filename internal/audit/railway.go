@@ -85,6 +85,11 @@ func (c *checker) railway() {
 		for _, s := range env.Services {
 			svcName[s.ServiceID] = s.Name
 		}
+		// Railway can answer a project's query with data and errors together.
+		// What came back is still read, so failures stand; but a pass may rest
+		// on what's missing (no exposed variable, no public proxy), so passes
+		// from that answer aren't claimed.
+		partial := problems["project "+p.Name+"|partial answer"]
 		seenRepo := map[string]bool{}
 		for _, s := range env.Services {
 			var r *repo.Repo
@@ -95,18 +100,57 @@ func (c *checker) railway() {
 			if path := linkPath[key+"/"+s.Name]; path != "" {
 				r = c.repos[path]
 			}
+			from := len(c.findings)
 			c.service(name, p.Name, s, r, problems)
+			if partial {
+				c.unverified(from, partialAnswer)
+			}
 			if r != nil && !seenRepo[r.Path] {
 				seenRepo[r.Path] = true
 				c.stub(name, r)
 				c.repoBuild(name, r)
 			}
 		}
+		from := len(c.findings)
 		for _, v := range env.Volumes {
 			c.volume(name, svcName[v.ServiceID], v)
 		}
+		if partial {
+			c.unverified(from, partialAnswer)
+		}
 		for m, v := range p.EstimatedUsage {
 			c.measure(name, "", "", "estimated_"+strings.ToLower(m), v)
+		}
+	}
+}
+
+// ConfigCutoff is the day Railway stops reading railway.json and railway.toml:
+// "Existing Config as Code files stop being read on 2026-12-01 (hard cutoff)".
+// https://docs.railway.com/infrastructure-as-code
+// STANDARD.md §14 cites the same page, and a guard test fails once this date
+// has passed until that source has been read again.
+var ConfigCutoff = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+// cutoff says what Railway does with the old config files, in the tense the
+// run's date calls for. After the day, it reports what Railway's docs said
+// would happen, not what a service was seen to do.
+func (c *checker) cutoff() string {
+	day := ConfigCutoff.Format("2006-01-02")
+	if c.now.Before(ConfigCutoff) {
+		return "Railway stops reading it on " + day
+	}
+	return "Railway's docs say it stopped reading it on " + day + ", so move its settings to .railway/railway.ts"
+}
+
+// partialAnswer is why a pass from an incomplete project read isn't claimed.
+const partialAnswer = "Railway returned a partial answer for this project, so this couldn't be confirmed"
+
+// unverified turns the passes among the findings added since from into "not
+// checked". Checks call it when the read behind those findings was incomplete.
+func (c *checker) unverified(from int, reason string) {
+	for i := from; i < len(c.findings); i++ {
+		if f := &c.findings[i]; f.Status == Pass {
+			f.Status, f.Reason, f.Value = NotChecked, reason, ""
 		}
 	}
 }
@@ -131,7 +175,7 @@ func (c *checker) service(project, rawProject string, s railway.ServiceInstance,
 		case hasIaC(r):
 			add("RW-C1", Pass, "the repo has "+iacFiles(r), iacFiles(r))
 		case len(r.RailwayConfig) > 0:
-			add("RW-C1", Fail, "the repo has only "+iacFiles(r)+", which Railway stops reading on 2026-12-01", iacFiles(r))
+			add("RW-C1", Fail, "the repo has only "+iacFiles(r)+"; "+c.cutoff(), iacFiles(r))
 		default:
 			add("RW-C1", Fail, "the repo has no Railway config file", "none")
 		}
@@ -141,7 +185,7 @@ func (c *checker) service(project, rawProject string, s railway.ServiceInstance,
 		case s.LatestDeployment == nil:
 			add("RW-C2", NotChecked, "no deployment to read", "")
 		case strings.HasSuffix(cf, ".json") || strings.HasSuffix(cf, ".toml"):
-			add("RW-C2", Fail, "Railway read "+s.ConfigFile+" for the latest deployment; it stops reading it on 2026-12-01", s.ConfigFile)
+			add("RW-C2", Fail, "Railway read "+s.ConfigFile+" for the latest deployment; "+c.cutoff(), s.ConfigFile)
 		default:
 			add("RW-C2", Pass, "no railway.json or railway.toml was read", "")
 		}

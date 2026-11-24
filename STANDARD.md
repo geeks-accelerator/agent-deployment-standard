@@ -1,9 +1,9 @@
 # Agent Deployment Standard
 
-**What it is:** a common standard for how coding agents set up and run deployments on Railway, GitHub, Cloudflare and Supabase. It's built from one fleet's measured configuration and failures, checked against the providers' own documentation (§13), and scored by `deployment-audit`.
+**What it is:** a common standard for how coding agents set up and run deployments on Railway, GitHub, Cloudflare and Supabase. It's built from one fleet's measured configuration and failures, checked against the providers' own documentation (§14), and scored by `deployment-audit`.
 **Scorecard:** `deployment-audit` (see the [README](README.md))
 **Version:** 0.10 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
-**Last verified:** 2026-11-19
+**Last verified:** 2026-11-24
 
 > **Start here**
 > 1. Score your fleet: `deployment-audit --repos-under ~/projects`. It only reads.
@@ -41,7 +41,7 @@
 
 Measured on 2026-11-18 across one fleet of 28 Railway projects, 45 production services, 31 GitHub repos, 62 custom domains and 15 Supabase projects:
 
-- **Old config files were about to stop working.** Railway stops reading `railway.json` and `railway.toml` on 2026-12-01, a hard cutoff, and 6 live services still read them (RW-C2).
+- **Old config files were about to stop working.** Railway reads `railway.json` and `railway.toml` only until 2026-12-01, a hard cutoff, and 6 live services still read them (RW-C2).
 - **Volumes without backups.** 8 of 9 Railway volumes had no backup schedule, including a database's (RW-V2).
 - **Every push built.** 27 of 37 repo-backed services had no watch patterns. They ran 1,455 builds in 30 days, docs-only pushes included. Where watch patterns were set, about 44% of pushes were skipped (RW-B3).
 - **CI ran on every push.** 3,112 workflow runs in 30 days, 1,800 of them from pushes. 17 push-triggered workflows had no path filter, and 24 had no `cancel-in-progress`. Agents that push after every change multiply both (GH-C1, GH-C2).
@@ -101,7 +101,7 @@ The scorecard sorts every service into a kind:
 - Keep the service's settings in `.railway/railway.ts` (or `.py` or `.go`, matching the repo's main language), and apply them with `railway config plan`, then `railway config apply`.
 - **Done when** the repo has a Railway IaC file.
 
-**RW-C2 Railway reads no `railway.json` or `railway.toml`.** Required, every service. *Why: Railway stops reading those files on 2026-12-01; any setting that lives only there silently stops applying.*
+**RW-C2 Railway reads no `railway.json` or `railway.toml`.** Required, every service. *Why: Railway reads those files only until 2026-12-01, a hard cutoff. Its docs don't say what a service does afterwards, so treat any setting that lives only there as one that stops applying.*
 - Move with `railway config migrate --show` (a dry run), then `--apply`.
 - **Check the generated file against what the latest deployment actually ran.** That's the deployment's manifest, which `deployment-audit --snapshot` shows. The migration tool has generated the wrong builder and health check, and has missed a file Railway read by convention.
 - Run `railway config plan` and expect no unintended change. Stop if it would destroy or replace a service, volume, domain, database or network.
@@ -660,8 +660,8 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 
 ## 14. Specs and sources
 
-- Railway, Config as Code: deprecation of `railway.json` and `railway.toml` with a 2026-12-01 hard cutoff. https://docs.railway.com/config-as-code (read 2026-11-18)
-- Railway, Infrastructure as Code and `railway config` (plan, apply, migrate, cutover). https://docs.railway.com/infrastructure-as-code (read 2026-11-18)
+- Railway, Config as Code: deprecation of `railway.json` and `railway.toml` with a 2026-12-01 hard cutoff. https://docs.railway.com/config-as-code (read 2026-11-24)
+- Railway, Infrastructure as Code and `railway config` (plan, apply, migrate, cutover). https://docs.railway.com/infrastructure-as-code (read 2026-11-24)
 - Railway public GraphQL API: `ServiceInstance`, `Deployment.meta.serviceManifest`, `tcpProxies`, `volumeInstanceBackupScheduleList`, `Environment.variables` (names only), read through `railway api describe`. (read 2026-11-18)
 - Railway deployment records (`deployments` query): `meta.approvalReason` (`EXTERNAL_CONTRIBUTOR`), and SKIPPED deployments under leading-slash and `/**` watch patterns, read through `railway api`. (read 2026-11-19)
 - GitHub REST API: `vulnerability-alerts`, `automated-security-fixes`, `dependabot/alerts`, `secret-scanning/alerts` (`hide_secret=true`), `code-scanning/default-setup`, `rules/branches`, branch protection, `actions/permissions/workflow`, `compare`, and the org endpoints, read through `gh api` with GET only. (read 2026-11-19)

@@ -2,12 +2,12 @@
 
 **A deployment standard your coding agents follow: Railway, GitHub, Cloudflare and Supabase.** It comes with a read-only scorecard, `deployment-audit`, that checks your live deployments against it, tracks findings over time, and writes a report you can open in a browser.
 
-> **Status: pre-release (v0.13).** Railway, GitHub, Cloudflare and Supabase are scored.
+> **Status: pre-release (v0.14).** Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Quick start
 
 ```
-go install github.com/geeks-accelerator/agent-deployment-standard/cmd/deployment-audit@v0.1.0
+go install github.com/geeks-accelerator/agent-deployment-standard/cmd/deployment-audit@v0.14.0
 deployment-audit --repos-under ~/projects
 ```
 
@@ -17,20 +17,20 @@ For Cloudflare, create a **read-only** API token:
 - **Permissions:** Zone, Zone Settings, DNS, SSL and Certificates, and Cache Rules, each set to Read.
 - **Zone resources:** all zones in the account.
 
-Save it to `~/.config/deployment-audit/cloudflare-token` and `chmod 600` the file, or set `CLOUDFLARE_API_TOKEN`. Without a token, each custom domain is still probed from outside: HTTPS redirect, HSTS, TLS 1.1, and whether it's proxied.
+Save it to `~/.config/deployment-audit/cloudflare-token` and `chmod 600` the file, or set `CLOUDFLARE_API_TOKEN`. Without a token, each custom domain is still probed from outside: HTTPS redirect, HSTS, TLS 1.0 and 1.1, and whether it's proxied.
 
 For Supabase, it runs the `supabase` CLI's read-only commands under your existing login: projects, backups, SSL enforcement and network restrictions. To read the advisors, disk, compute size and metrics too, create a scoped access token:
 - **Resource access:** Organization, with the organizations to audit.
 - **Permissions:** preset "No access", then Read on Projects (account-wide), Project Settings, Advisors, Logs, Backups, Network Restrictions, Read-only Mode, SSL Enforcement, Add-ons and Disk Config. Nothing that reads API keys, secrets or table data.
-- **Logs** is the one to think about: it also allows reading project logs, which can hold user data. The scorecard uses it for the metrics scrape and for the last day's slow-statement lines, and never stores log text.
+- **Logs** is the one to think about: it also allows reading project logs, which can hold user data. The scorecard uses it for the metrics scrape only, which Supabase serves under the same permission. It never requests a log line.
 
 Save it to `~/.config/deployment-audit/supabase-token` (`chmod 600`) or set `SUPABASE_ACCESS_TOKEN`. The scorecard only ever sends GET requests with it.
 
 ```
-Agent Deployment Standard 0.1: production, [n] projects, [n] services  (deployment-audit v0.1.0, [time])
+Agent Deployment Standard [version]: production, [n] projects, [n] services  (deployment-audit v[version], [time])
 
 Required ([n])
-  FAIL     RW-C2  [project]/[service]   Railway read /railway.json for the latest deployment; it stops reading it on 2026-12-01
+  FAIL     RW-C2  [project]/[service]   Railway read /railway.json for the latest deployment; Railway stops reading it on 2026-12-01
   FAIL     RW-V2  [project]/[db]:/data  the volume at /data (223 MB) has no backup schedule
   FAIL     RW-B3  [project]/[web]       no watch patterns: every push builds and deploys, docs included
   ...
@@ -43,7 +43,7 @@ Work: [n] jobs: [n] cases, [n] settings, [n] repo changes. ([n] findings; [n] ne
 
 To switch a project over, give its coding agent one line:
 
-> Adopt the Agent Deployment Standard in this repo by following https://github.com/geeks-accelerator/agent-deployment-standard/blob/v0.1.0/docs/adopting.md
+> Adopt the Agent Deployment Standard in this repo by following https://github.com/geeks-accelerator/agent-deployment-standard/blob/v0.14.0/docs/adopting.md
 
 ## What it does
 
@@ -55,7 +55,7 @@ To switch a project over, give its coding agent one line:
   - `--save history/` keeps one results file per run, and skips the write when nothing changed.
   - `--history history/` shows when each finding first failed, when it was fixed, and whether it came back.
 - **Writes reports:**
-  - `--html report.html` is one self-contained page. Its Capacity section shows storage use and growth, each Railway service's CPU, memory and latency, each Supabase database's readings and what changed since the previous saved run, the slowest statements from each database's log, and Railway's usage estimates, with hints such as idle services or memory that's climbing. The Markdown status page leaves capacity out, since it's usually committed;
+  - `--html report.html` is one self-contained page. Its Capacity section shows storage use and growth, each Railway service's CPU, memory and latency, each Supabase database's readings and what changed since the previous saved run, and Railway's usage estimates, with hints such as idle services or memory that's climbing. The Markdown status page leaves capacity out, since it's usually committed;
   - `--matrix` is a Markdown status page for agents;
   - `--json` is for scripts.
 
@@ -93,9 +93,10 @@ Exit codes:
 
 - **It only reads.** Every Railway call is a GraphQL query, and every GitHub, Cloudflare and Supabase call is a GET. The `supabase` CLI runs only `list` and `get` commands, never `db advisors --linked`, which creates a login role. Guard tests fail the build if a write appears in the source.
 - **It never reads a secret.** Secret-scanning alerts are counted with `hide_secret=true`, so their values are never read. The Cloudflare and Supabase tokens are read from their files or the environment, never printed, and refused if the file is readable by others.
-- **Slow statements are fingerprinted as they're read.** Every literal value is replaced by `?`, and a Data API call is named by its function. The shapes appear in that run's HTML report only; saved runs keep just a count and the slowest duration.
+- **It reads no logs and sends no SQL.** From Supabase it reads settings, advisor titles and the metrics scrape, and keeps only the named series.
+- **What it writes can name things.** A finding's text can hold a domain, a DNS target, a cache rule, a commit author, a start command or a variable name. The snapshot (`--snapshot`) holds more: every DNS record of each zone the Cloudflare token can read. Treat saved results, the status page and snapshots as internal, and think before committing them to a shared repo.
 - **Request samples keep counts only.** For each web service it reads up to 1,000 recent requests' status, duration and upstream-error flag, and keeps counts and a 95th-percentile duration. It never requests a path, an IP address or a user agent.
-- **Outside-in probes are light:** three requests per custom domain, with no redirects followed.
+- **Outside-in probes are light:** for each name, one DNS lookup and three connections (HTTP, HTTPS, and a handshake offering only TLS 1.0 and 1.1), with no redirects followed and at most 4 KB of each answer read. The names are your Railway custom domains and, with a Cloudflare token, DNS records in your zones that point at Railway.
 - **It never reads secrets.** Variables are read by name only, and the API answer it uses has no value field. Commit messages are dropped.
 - **It uses your existing login.** It never handles or reads the `railway` CLI's token file.
 - **It says how many requests it sent.** Every run ends its read with a line such as `Sent 900 API requests: cloudflare 380, github 290, railway 255, supabase 165.`, and saved runs keep the counts, so heavy use shows next to each provider's rate limit.
@@ -114,7 +115,7 @@ Railway, GitHub, Cloudflare and Supabase, and nothing else. It isn't tested agai
 |---|---|
 | `railway config plan` | compares your repo's IaC with live config; this scores what's live against a standard, fleet-wide |
 | Supabase Advisors | SB-A1 and SB-A2 report their findings rather than reimplementing them |
-| OpenSSF Scorecard | deeper supply-chain checks per repo; the GitHub section (v2) covers what deployments depend on |
+| OpenSSF Scorecard | deeper supply-chain checks per repo; the GitHub section covers what deployments depend on |
 
 ## Where it comes from
 

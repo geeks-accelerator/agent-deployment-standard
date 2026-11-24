@@ -81,7 +81,8 @@ type Probe struct {
 	Proxied       bool     `json:"proxied"`
 	HTTPSRedirect bool     `json:"httpsRedirect"`
 	HSTS          bool     `json:"hsts"`
-	TLS11         bool     `json:"tls11Accepted"`
+	TLS11         bool     `json:"tls11Accepted"` // a TLS 1.0 or 1.1 handshake succeeded
+	TLSRead       bool     `json:"tlsRead"`       // the server answered that handshake, either way
 	HTTPSStatus   int      `json:"httpsStatus,omitempty"`
 	// RailwayNotFound is Railway's own "Application not found" answer: the
 	// name reaches Railway, and no service claims it.
@@ -456,13 +457,24 @@ func probe(ctx context.Context, domain string) Probe {
 	} else if p.Error == "" {
 		p.Error = "https: " + err.Error()
 	}
-	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second},
-		Config: &tls.Config{ServerName: domain, MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11}}
-	if conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(domain, "443")); err == nil {
-		p.TLS11 = true
-		conn.Close()
-	}
+	p.TLS11, p.TLSRead = oldTLS(ctx, net.JoinHostPort(domain, "443"), domain)
 	return p
+}
+
+// oldTLS offers only TLS 1.0 and 1.1. accepted says the handshake succeeded.
+// read says the server answered at all: with a handshake, or with a TLS alert
+// refusing the version. A timeout, a reset or a failed connection is neither,
+// so the caller can't take silence for a refusal.
+func oldTLS(ctx context.Context, addr, serverName string) (accepted, read bool) {
+	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second},
+		Config: &tls.Config{ServerName: serverName, MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11}}
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err == nil {
+		conn.Close()
+		return true, true
+	}
+	var op *net.OpError
+	return false, errors.As(err, &op) && op.Op == "remote error"
 }
 
 // cloudflareRanges are Cloudflare's published IP ranges (cloudflare.com/ips).

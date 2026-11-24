@@ -7,8 +7,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/geeks-accelerator/agent-deployment-standard/internal/audit"
+	"github.com/geeks-accelerator/agent-deployment-standard/internal/version"
 )
 
 const root = "../.."
@@ -196,10 +198,11 @@ func TestGitHubOnlyGets(t *testing.T) {
 		if strings.Contains(f, "supabase") && regexp.MustCompile(`"(update|delete|create|push|reset|link|advisors|login)"`).Match(b) {
 			t.Errorf("%s names a Supabase CLI subcommand that writes (or db advisors, which creates a login role)", f)
 		}
-		// SQL goes to the logs endpoint only, never to the database: the
-		// database/query endpoint runs SQL with access to every row.
-		if strings.Contains(f, "supabase") && regexp.MustCompile(`database/query|/sql\b|database/migrations`).Match(b) {
-			t.Errorf("%s names an endpoint that runs SQL against the database", f)
+		// No SQL and no logs: the database/query endpoint runs SQL with
+		// access to every row, and log lines carry statement text and user
+		// data that can't be scrubbed reliably.
+		if strings.Contains(f, "supabase") && regexp.MustCompile(`(?i)database/query|/sql\b|database/migrations|endpoints/logs|"sql"|\bselect\s`).Match(b) {
+			t.Errorf("%s names the logs endpoint, an endpoint that runs SQL, or a query; the Supabase provider reads settings and metrics only", f)
 		}
 		if strings.Contains(string(b), "secret-scanning/alerts") && !strings.Contains(string(b), "hide_secret=true") {
 			t.Errorf("%s reads secret-scanning alerts without hide_secret=true", f)
@@ -216,5 +219,92 @@ func TestStandardVersionMatches(t *testing.T) {
 	}
 	if string(m[1]) != audit.StandardVersion {
 		t.Errorf("audit.StandardVersion is %s, but STANDARD.md says %s", audit.StandardVersion, m[1])
+	}
+}
+
+// sourceLine matches a STANDARD.md §14 source and the date it was read.
+var sourceLine = regexp.MustCompile(`(?m)^- .*\(read (\d{4}-\d{2}-\d{2})\)$`)
+
+// staleSources lists the §14 sources that name a date which has passed since
+// they were read: what they say about that date may no longer be true.
+func staleSources(std, today string) []string {
+	section := std
+	if i := strings.Index(std, "## 14. Specs and sources"); i >= 0 {
+		section = std[i:]
+	}
+	var stale []string
+	for _, m := range sourceLine.FindAllStringSubmatch(section, -1) {
+		line, read := m[0], m[1]
+		for _, d := range regexp.MustCompile(`\d{4}-\d{2}-\d{2}`).FindAllString(strings.TrimSuffix(line, "(read "+read+")"), -1) {
+			if d > read && d <= today {
+				stale = append(stale, d+": "+line)
+			}
+		}
+	}
+	return stale
+}
+
+// A dated rule gets re-read when its date arrives. This test fails by the
+// calendar on purpose: once a date a source names has passed, someone reads
+// the source again, updates the wording and the "read" date, and the test
+// passes. Without it the reminder lives in someone's memory.
+func TestDatedSourcesAreReread(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, "STANDARD.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	std := string(b)
+	for _, s := range staleSources(std, time.Now().UTC().Format("2006-01-02")) {
+		t.Errorf("a date this source names has passed since it was read; read it again and update STANDARD.md and the checks that cite it:\n  %s", s)
+	}
+	// The cutoff the checks use is one of those dated sources.
+	cutoff := audit.ConfigCutoff.Format("2006-01-02")
+	named := false
+	for _, m := range sourceLine.FindAllString(std[strings.Index(std, "## 14. Specs and sources"):], -1) {
+		named = named || strings.Contains(m, cutoff+" ")
+	}
+	if !named {
+		t.Errorf("no §14 source names the config cutoff %s; audit.ConfigCutoff and the standard's source must agree", cutoff)
+	}
+	// The rule itself: a named date is fine before it arrives and after a re-read.
+	const src = "## 14. Specs and sources\n\n- A thing ends on 2030-01-01. https://example.com (read 2029-06-01)\n"
+	if got := staleSources(src, "2029-12-31"); len(got) != 0 {
+		t.Errorf("before the date: %v", got)
+	}
+	if got := staleSources(src, "2030-01-01"); len(got) != 1 {
+		t.Errorf("on the date: %v, want the source flagged", got)
+	}
+	if got := staleSources(strings.Replace(src, "read 2029-06-01", "read 2030-01-02", 1), "2030-06-01"); len(got) != 0 {
+		t.Errorf("after a re-read: %v", got)
+	}
+}
+
+// The docs name the version they ship with. Only four lines hold a real
+// version (the rest use [version] placeholders): the README's install line,
+// its adoption link, and the status lines in the README and AGENTS.md.
+func TestDocsNameThisVersion(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	tag := "v" + version.Version
+	minor := "v" + version.Version[:strings.LastIndex(version.Version, ".")]
+	readme, agents := read("README.md"), read("AGENTS.md")
+	for _, want := range []string{"cmd/deployment-audit@" + tag, "/blob/" + tag + "/docs/adopting.md", "pre-release (" + minor + ")"} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README.md should say %q for this version", want)
+		}
+	}
+	if want := "**Status:** " + minor + ","; !strings.Contains(agents, want) {
+		t.Errorf("AGENTS.md should say %q for this version", want)
+	}
+	// Nothing else pins a tag: any other vX.Y.Z in the README is a stale one.
+	for _, m := range regexp.MustCompile(`v\d+\.\d+\.\d+`).FindAllString(readme, -1) {
+		if m != tag {
+			t.Errorf("README.md names %s; this version is %s (use [version] in sample output)", m, tag)
+		}
 	}
 }

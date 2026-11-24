@@ -56,8 +56,8 @@ Read options:
   --env NAME            environment to read (default "production")
   --repo PATH           a local clone to read (repeatable)
   --repos-under DIR     every clone up to two levels under DIR
-  --concurrency N       Railway projects read at once (default 6)
-  --offline FILE        score a saved snapshot instead of reading Railway
+  --concurrency N       Railway projects and GitHub repos read at once (default 6)
+  --offline FILE        score a saved snapshot instead of reading the providers
 
 Audit options:
   --values FILE         the fleet's own values and central declines (JSON)
@@ -75,8 +75,10 @@ Exit codes: 0 no required failures, 1 a required item failed, 2 couldn't run.
 
 Access: Railway through the railway CLI's login, or RAILWAY_API_TOKEN; GitHub
 through the gh CLI's login, or GITHUB_TOKEN; Cloudflare through a read-only
-token. Everything is read-only: GraphQL queries and REST GETs only, plus a few
-HTTPS requests to each custom domain. Variable values and secrets are never read.
+token; Supabase through a scoped read-only token, or the supabase CLI's login.
+Everything is read-only: GraphQL queries and REST GETs only, plus a DNS lookup
+and three connections to each custom domain. Variable values, secrets and logs
+are never read.
 `
 
 // newTransport, newGitHub, collectCloudflare and now are replaced in tests.

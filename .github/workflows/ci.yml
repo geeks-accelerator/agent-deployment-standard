@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_call: # the release workflow will run this before it publishes
+  workflow_call: # so a release workflow can run this before it publishes
 
 permissions:
   contents: read

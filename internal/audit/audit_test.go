@@ -597,3 +597,54 @@ func TestOpenAndItemLookup(t *testing.T) {
 		t.Errorf("ItemIndex: first %d, unknown %d; want 0 and %d", ItemIndex(first.ID), ItemIndex("ZZ-1"), len(Items()))
 	}
 }
+
+// A project Railway answered only in part: what was read still fails, but a
+// pass that could rest on what's missing isn't claimed.
+func TestPartialAnswerClaimsNoPass(t *testing.T) {
+	s := good()
+	s.RestartPolicyType, s.RestartPolicyMaxRetries = "ON_FAILURE", 3 // read, and wrong
+	run := func(problems []railway.Problem) *Results {
+		return Run(snapshot.Build(fleetOf(s), []repo.Repo{goodRepo()}, problems, at), DefaultValues(), nil, at)
+	}
+	whole := run(nil)
+	part := run([]railway.Problem{{Provider: "railway", Scope: "project alpha", Message: "partial answer: Problem processing request"}})
+
+	if f, _ := find(whole, "X-6", "web"); f.Status != Pass {
+		t.Fatalf("X-6 on a whole answer = %s, want pass", f.Status)
+	}
+	if f, _ := find(part, "X-6", "web"); f.Status != NotChecked || f.Reason != partialAnswer {
+		t.Errorf("X-6 on a partial answer = %s (%s), want not checked", f.Status, f.Reason)
+	}
+	if f, _ := find(part, "RW-R3", "web"); f.Status != Fail {
+		t.Errorf("RW-R3 on a partial answer = %s, want fail: what was read still counts", f.Status)
+	}
+	for _, f := range part.Findings {
+		if f.Service == "web" && f.Status == Pass {
+			t.Errorf("%s passed on a partial answer: %s", f.ID, f.Reason)
+		}
+		// The local clone was read in full, so its findings are untouched.
+		if f.ID == "RW-F3" && f.Status != Pass {
+			t.Errorf("RW-F3 = %s; the repo's stub doesn't depend on Railway's answer", f.Status)
+		}
+	}
+}
+
+// The cutoff message changes tense on the day, and after it reports what
+// Railway's docs said, not what a service was seen to do.
+func TestConfigCutoffTense(t *testing.T) {
+	s := good()
+	s.ConfigFile = "/railway.json"
+	reason := func(now time.Time) string {
+		f, _ := find(Run(snapshot.Build(fleetOf(s), nil, nil, now), DefaultValues(), nil, now), "RW-C2", "web")
+		if f.Status != Fail {
+			t.Fatalf("RW-C2 = %s, want fail on either side of the cutoff", f.Status)
+		}
+		return f.Reason
+	}
+	if got := reason(ConfigCutoff.Add(-time.Second)); !strings.Contains(got, "Railway stops reading it on 2026-12-01") {
+		t.Errorf("the day before: %q", got)
+	}
+	if got := reason(ConfigCutoff); !strings.Contains(got, "Railway's docs say it stopped reading it on 2026-12-01") {
+		t.Errorf("on the day: %q", got)
+	}
+}

@@ -41,7 +41,7 @@ func ghRun(t *testing.T, mutate func(*github.Repo, *repo.Repo, *railway.ServiceI
 	s.Trigger = &railway.Trigger{Repository: "example-org/alpha", Branch: "main", CheckSuites: true}
 	s.LatestDeployment.CommitHash = "aaa"
 	gf := &github.Fleet{Orgs: []github.Org{{Login: "example-org", Plan: "free", TwoFactorRequired: tb(), DependabotAlertsNew: tb(), DependabotUpdatesNew: tb()}},
-		Compares: []github.Compare{{Repo: "example-org/alpha", Base: "aaa", Head: "bbb", Status: "ahead", Ahead: 1, Files: []string{"docs/x.md"}}}}
+		Compares: []github.Compare{{Repo: "example-org/alpha", Base: "aaa", Head: "bbb", Status: "ahead", Ahead: 1, Files: []string{"docs/x.md"}, FilesRead: true}}}
 	if mutate != nil {
 		mutate(&g, &l, &s, gf)
 	}
@@ -119,6 +119,12 @@ func TestGitHubRules(t *testing.T) {
 		{"public, unprotected", func(g *github.Repo, _ *repo.Repo, _ *railway.ServiceInstance, _ *github.Fleet) {
 			g.Branches["main"] = &github.Branch{Exists: true, Head: "bbb", Readable: true}
 		}, "GH-B1", Fail},
+		{"default token unread, workflows fine", func(g *github.Repo, _ *repo.Repo, _ *railway.ServiceInstance, _ *github.Fleet) {
+			g.DefaultToken = ""
+		}, "GH-A1", NotChecked},
+		{"default token unread, but a workflow already fails", func(g *github.Repo, l *repo.Repo, _ *railway.ServiceInstance, _ *github.Fleet) {
+			g.DefaultToken, l.WorkflowFiles[0].Permissions = "", false
+		}, "GH-A1", Fail},
 		{"write token", func(g *github.Repo, _ *repo.Repo, _ *railway.ServiceInstance, _ *github.Fleet) {
 			g.DefaultToken = "write"
 		}, "GH-A1", Fail},
@@ -159,6 +165,9 @@ func TestGitHubRules(t *testing.T) {
 			f.Compares[0].Files = []string{"src/app.ts"}
 		}, "X-12", Fail},
 		{"newer commits only touch docs", func(_ *github.Repo, _ *repo.Repo, _ *railway.ServiceInstance, _ *github.Fleet) {}, "X-12", Pass},
+		{"the compare's file list was cut off", func(_ *github.Repo, _ *repo.Repo, _ *railway.ServiceInstance, f *github.Fleet) {
+			f.Compares[0].FilesRead = false
+		}, "X-12", NotChecked},
 		{"root directory bounds what deploys", func(_ *github.Repo, _ *repo.Repo, s *railway.ServiceInstance, f *github.Fleet) {
 			s.WatchPatterns, s.RootDirectory = nil, "/site"
 			f.Compares[0].Files = []string{"README.md"}

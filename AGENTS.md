@@ -2,7 +2,7 @@
 
 This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments, scores them against the standard, saves the results over time, and writes text, JSON, Markdown and HTML reports. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
 
-**Status:** v0.13, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
+**Status:** v0.14, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Layout
 
@@ -48,14 +48,15 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
 - **Least access.** Use the provider's CLI login or a read-only token. Never read a CLI's token files.
 - **The checklist and the code agree.** Every item in `internal/audit/items.go` has a STANDARD.md §13 row at the same level, with the same "checked by" and "fixed by", and item text (`**ID Title.**`). The guard tests fail otherwise. Write the item in STANDARD.md first.
 - **Every item has one kind of work** (`Item.Work`: repo, setting, case or drill), matching the checklist's "Fixed by" column. Drill items are exactly the ones checked by `recorded`. The kind is never saved: reports look it up with `audit.ItemFor`, so every saved run is counted with today's kinds.
+- **A pass means it was read.** When a read failed or came back incomplete, the item is "not checked" with the reason, never a pass. Each provider marks unread data its own way, and a check must look: a nil pointer or empty string (GitHub, Supabase), a `...Read` flag beside the data (Cloudflare, `Compare.FilesRead`), or a problem in the snapshot (Railway; `checker.unverified` withdraws the passes of a partial project answer). Known gaps, to close: SB-D4 and SB-P4 read a missing metric as zero.
+- **Dated rules get re-read.** A date a STANDARD.md §14 source names, such as `audit.ConfigCutoff`, makes a guard test fail once it has passed, until the source is read again and its "(read ...)" date updated. Finding text takes its tense from the run's time.
 - **Every check has table tests:** pass, fail, declined and "not checked".
 - **Results stay comparable.**
   - A finding's `Value` never holds anything time-relative, because `--save` compares values.
   - Bump `audit.SchemaVersion` when `Results` changes shape, and keep `history.Load` reading old versions.
   - Numbers that change every run (sizes, usage) go in `Results.Measurements` through `checker.measure`, never in a finding's value. A finding's value holds a band, such as `40 to 50%`.
   - Item text (title, level, fix) is written once per results file, under `items`, and restored on read.
-  - `Results.SlowStatements` is never written (`json:"-"`): statement shapes name tables and functions, and saved history is often committed. Log lines are fingerprinted in the provider, so no literal value reaches the snapshot.
-  - SQL goes to Supabase's logs endpoint only. A guard test fails if the Supabase package names an endpoint that runs SQL against the database.
+  - No logs and no SQL. A guard test fails if the Supabase package names the logs endpoint, an endpoint that runs SQL, or a query. Slow statements were read from logs until v0.13 and removed: scrubbing statement text reliably takes a SQL parser, and a tool that promises to keep log text out shouldn't hold any.
 - **Scrub everything.** No real project, service, domain, org, workspace or person's name appears in this repo: not in code, docs, fixtures, tests or commit messages. Evidence is anonymous aggregates; fixtures are synthetic (`example-org/alpha`).
 - **Every restriction names the harm it prevents.**
 - **Writing:** plain, direct sentences. No em dashes.
@@ -72,6 +73,6 @@ The tests need no network: the CLI tests use `--offline` with a synthetic snapsh
 
 ## Releasing
 
-1. Bump `Version` in `internal/version/version.go`, and add a CHANGELOG entry that opens with whether anything can newly fail.
+1. Bump `Version` in `internal/version/version.go`, and add a CHANGELOG entry that opens with whether anything can newly fail. A guard test then names the README and AGENTS.md lines that still say the old version.
 2. `go vet ./...` and `go test ./...`, then run the scorecard on a real fleet and read the output for false results.
 3. Tag `v<version>` and push the tag.

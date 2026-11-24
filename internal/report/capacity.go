@@ -16,18 +16,11 @@ type Capacity struct {
 	Storage   []StorageRow
 	Databases []DatabaseRow
 	Projects  []ProjectUsage
-	Slow      []SlowRow
-}
-
-// SlowRow is one statement shape from a database's slow-statement log.
-type SlowRow struct {
-	Target, Statement, Count, Slowest, Total string
-	total                                    float64
 }
 
 // Empty reports whether the run had no measurements to show.
 func (c Capacity) Empty() bool {
-	return len(c.Services)+len(c.Storage)+len(c.Databases)+len(c.Projects)+len(c.Slow) == 0
+	return len(c.Services)+len(c.Storage)+len(c.Databases)+len(c.Projects) == 0
 }
 
 // ServiceUsage is one Railway service's CPU and memory over the metrics window.
@@ -62,7 +55,6 @@ const (
 	growthFactor = 1.5  // a reading up by half since the previous run
 	cacheHitLow  = 99.0 // Postgres serving under 99% of reads from memory
 	minuteMonth  = 30 * 24 * 60
-	maxSlowRows  = 20 // across the fleet, by total time
 )
 
 func seconds(ms float64) string {
@@ -201,14 +193,6 @@ func CapacityOf(cur, prev *audit.Results) Capacity {
 			u.Change = strings.Join(up, ", ")
 			c.Projects = append(c.Projects, u)
 		}
-	}
-	for _, s := range cur.SlowStatements {
-		c.Slow = append(c.Slow, SlowRow{Target: audit.Measurement{Project: s.Project, Subject: s.Subject}.Target(), Statement: s.Fingerprint,
-			Count: fmt.Sprint(s.Count), Slowest: seconds(s.MaxMs), Total: seconds(s.TotalMs), total: s.TotalMs})
-	}
-	sort.SliceStable(c.Slow, func(i, j int) bool { return c.Slow[i].total > c.Slow[j].total })
-	if len(c.Slow) > maxSlowRows {
-		c.Slow = c.Slow[:maxSlowRows]
 	}
 	sort.SliceStable(c.Services, func(i, j int) bool { return c.Services[i].memPeak > c.Services[j].memPeak })
 	sort.SliceStable(c.Storage, func(i, j int) bool { return c.Storage[i].Pct > c.Storage[j].Pct })

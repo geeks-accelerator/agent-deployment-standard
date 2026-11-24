@@ -31,7 +31,7 @@ Everything below is for that agent.
 
 ## Lessons from the fleet the standard came from
 
-- **Railway stops reading `railway.json` and `railway.toml` on 2026-12-01.**
+- **Railway reads `railway.json` and `railway.toml` only until 2026-12-01,** a hard cutoff.
   - Migrate with `railway config migrate --show`, then `--apply`.
   - Check the generated file against what the latest deployment actually ran (`deployment-audit --snapshot`). The tool has generated the wrong builder and health check.
   - Then plan, `cutover` (reversible with `undo`), and plan again showing "up to date".

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.14.0 (2026-11-24)
+
+Results you can trust. Nothing can newly fail. Some passes become "not checked", because the read behind them failed or was incomplete. The standard stays 0.10, with its Railway sources re-read.
+
+- **A pass means it was read.** Five checks no longer pass on a read that didn't happen:
+  - **GH-A1** is "not checked" when the default token setting couldn't be read, unless a workflow already fails it.
+  - **CF-S2**, without a Cloudflare token, is "not checked" when the old-TLS probe got no answer. A timeout used to read as a refusal. Its text now says "TLS 1.0 or 1.1", which is what the probe offers.
+  - **CF-S3**, without a token, is "not checked" when HTTPS didn't answer.
+  - **Railway items** in a project Railway answered only in part (X-6 and RW-L6 among them) are "not checked". Failures stand, since what they rest on was read.
+  - **X-12** is "not checked" when GitHub's compare listed its limit of 300 files and none of them is watched.
+- **The config cutoff is one date, in one place** (`audit.ConfigCutoff`). RW-C1 and RW-C2 say Railway "stops reading" the old files before 2026-12-01 and, from that day, that Railway's docs say it stopped.
+- **Dated sources get re-read.** A guard test fails once a date named by a STANDARD.md §14 source has passed, until the source is read again. It will fail on 2026-12-01, on purpose.
+- **Slow statements are removed.** The provider no longer queries Supabase logs at all. The scrubbing replaced literals with patterns, and comments, unterminated strings, escaped quotes and unquoted values got through. The Logs permission is still needed, for the metrics scrape. The `slow_statements_24h` and `slowest_statement_ms` measurements stop.
+- **The docs say what the tool does.** SECURITY.md covers all four providers and says what results and snapshots hold. The README's probe description, version pins and sample output are corrected, and a guard test keeps the pins in step.
+
 ## 0.13.0 (2026-11-24)
 
 Jobs, not findings. Nothing can newly fail: no check changes, and results files are unchanged. The standard is 0.10.

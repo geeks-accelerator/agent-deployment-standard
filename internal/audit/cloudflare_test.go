@@ -21,7 +21,7 @@ func cfRun(t *testing.T, token bool, mutate func(*cloudflare.Zone, *railway.Serv
 	s := good()
 	s.CustomDomains = []railway.CustomDomain{{Domain: "alpha.example", Target: "abc.up.railway.app", CertificateStatus: "CERTIFICATE_STATUS_TYPE_ISSUING", CDNProvider: "DETECTED_CDN_PROVIDER_CLOUDFLARE"}}
 	z := cfZone()
-	f := &cloudflare.Fleet{TokenUsed: token, Probes: []cloudflare.Probe{{Domain: "alpha.example", IPs: []string{"104.21.0.1"}, Proxied: true, HTTPSRedirect: true, HSTS: true}}}
+	f := &cloudflare.Fleet{TokenUsed: token, Probes: []cloudflare.Probe{{Domain: "alpha.example", IPs: []string{"104.21.0.1"}, Proxied: true, HTTPSRedirect: true, HSTS: true, HTTPSStatus: 200, TLSRead: true}}}
 	if mutate != nil {
 		mutate(&z, &s, f)
 	}
@@ -56,6 +56,10 @@ func TestCloudflareRules(t *testing.T) {
 		{"TLS 1.0 minimum", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) { z.MinTLS = "1.0" }, "CF-S2", Fail},
 		{"no token, TLS 1.1 seen from outside", false, func(_ *cloudflare.Zone, _ *railway.ServiceInstance, f *cloudflare.Fleet) { f.Probes[0].TLS11 = true }, "CF-S2", Fail},
 		{"no token, clean from outside", false, nil, "CF-S2", Pass},
+		{"no token, the TLS probe got no answer", false, func(_ *cloudflare.Zone, _ *railway.ServiceInstance, f *cloudflare.Fleet) { f.Probes[0].TLSRead = false }, "CF-S2", NotChecked},
+		{"no token, HTTPS didn't answer", false, func(_ *cloudflare.Zone, _ *railway.ServiceInstance, f *cloudflare.Fleet) {
+			f.Probes[0].HSTS, f.Probes[0].HTTPSStatus = false, 0
+		}, "CF-S3", NotChecked},
 		{"no token, no HSTS header", false, func(_ *cloudflare.Zone, _ *railway.ServiceInstance, f *cloudflare.Fleet) { f.Probes[0].HSTS = false }, "CF-S3", Fail},
 		{"origin redirect counts for Always Use HTTPS", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) { z.AlwaysHTTPS = "off" }, "CF-S2", Pass},
 		{"no redirect anywhere", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, f *cloudflare.Fleet) {

@@ -2,6 +2,10 @@ package cloudflare
 
 import (
 	"context"
+	"crypto/tls"
+	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -99,5 +103,36 @@ func TestGetRetriesOnceWhenLimited(t *testing.T) {
 	st, _, err := (&Client{Token: "t", Base: srv.URL + "/"}).Get(context.Background(), "zones")
 	if err != nil || st != 200 || calls != 2 {
 		t.Errorf("%d calls, status %d, %v; want one retry", calls, st, err)
+	}
+}
+
+// The old-TLS probe tells a refusal from silence: only an answer counts.
+func TestOldTLSProbe(t *testing.T) {
+	serve := func(min uint16) *httptest.Server {
+		srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+		srv.TLS = &tls.Config{MinVersion: min}
+		srv.Config.ErrorLog = log.New(io.Discard, "", 0) // the refused handshake is the point
+		srv.StartTLS()
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	// A modern server answers with an alert: read, and refused.
+	if accepted, read := oldTLS(context.Background(), serve(tls.VersionTLS12).Listener.Addr().String(), "example.com"); accepted || !read {
+		t.Errorf("TLS 1.2 minimum: accepted %v, read %v; want refused and read", accepted, read)
+	}
+	// A server that takes TLS 1.0 shakes hands, then the test certificate
+	// fails verification: the version wasn't refused, so nothing is claimed.
+	if accepted, read := oldTLS(context.Background(), serve(tls.VersionTLS10).Listener.Addr().String(), "example.com"); accepted || read {
+		t.Errorf("untrusted certificate: accepted %v, read %v; want neither claimed", accepted, read)
+	}
+	// Nothing listening: no answer, so not a refusal.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	if accepted, read := oldTLS(context.Background(), addr, "example.com"); accepted || read {
+		t.Errorf("closed port: accepted %v, read %v; want neither", accepted, read)
 	}
 }

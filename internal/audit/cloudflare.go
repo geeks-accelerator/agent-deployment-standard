@@ -157,7 +157,7 @@ func (c *checker) cloudflare() {
 		case len(zp) == 0:
 			add("CF-S2", NotChecked, "no probe answered for this zone's domains", "")
 		default:
-			var noRedirect, tls11, errs []string
+			var noRedirect, tls11, errs, silent []string
 			for _, p := range zp {
 				switch {
 				case p.Error != "" && !p.HTTPSRedirect:
@@ -165,8 +165,11 @@ func (c *checker) cloudflare() {
 				case !p.HTTPSRedirect:
 					noRedirect = append(noRedirect, p.Domain)
 				}
-				if p.TLS11 {
+				switch {
+				case p.TLS11:
 					tls11 = append(tls11, p.Domain)
+				case !p.TLSRead:
+					silent = append(silent, p.Domain) // no answer isn't a refusal
 				}
 			}
 			switch {
@@ -176,13 +179,15 @@ func (c *checker) cloudflare() {
 					bad = append(bad, "HTTP isn't redirected to HTTPS on "+strings.Join(noRedirect, ", "))
 				}
 				if len(tls11) > 0 {
-					bad = append(bad, "TLS 1.1 is still accepted on "+strings.Join(tls11, ", "))
+					bad = append(bad, "TLS 1.0 or 1.1 is still accepted on "+strings.Join(tls11, ", "))
 				}
 				add("CF-S2", Fail, strings.Join(bad, "; ")+" (seen from outside)", strings.Join(bad, "; "))
 			case len(errs) > 0:
 				add("CF-S2", NotChecked, "probes failed for "+strings.Join(errs, ", "), "")
+			case len(silent) > 0:
+				add("CF-S2", NotChecked, "the TLS probe got no answer from "+strings.Join(silent, ", "), "")
 			default:
-				add("CF-S2", Pass, "HTTP redirects to HTTPS and TLS 1.1 is refused (seen from outside)", "")
+				add("CF-S2", Pass, "HTTP redirects to HTTPS, and TLS 1.0 and 1.1 are refused (seen from outside)", "")
 			}
 		}
 
@@ -201,15 +206,21 @@ func (c *checker) cloudflare() {
 		case len(zp) == 0:
 			add("CF-S3", NotChecked, "no probe answered for this zone's domains", "")
 		default:
-			var missing []string
+			var missing, unread []string
 			for _, p := range zp {
-				if !p.HSTS && p.Error == "" {
+				switch {
+				case p.HTTPSStatus == 0:
+					unread = append(unread, p.Domain) // HTTPS never answered, so there was no header to read
+				case !p.HSTS:
 					missing = append(missing, p.Domain)
 				}
 			}
-			if len(missing) > 0 {
+			switch {
+			case len(missing) > 0:
 				add("CF-S3", Fail, "no Strict-Transport-Security header on "+strings.Join(missing, ", ")+" (seen from outside)", strings.Join(missing, " "))
-			} else {
+			case len(unread) > 0:
+				add("CF-S3", NotChecked, "HTTPS didn't answer on "+strings.Join(unread, ", "), "")
+			default:
 				add("CF-S3", Pass, "every domain sends HSTS (seen from outside)", "")
 			}
 		}

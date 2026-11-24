@@ -69,14 +69,22 @@ type Branch struct {
 	Readable        bool   `json:"readable"` // protection details could be read
 }
 
+// compareFileLimit is how many changed files GitHub's compare lists: "up to
+// 300 changed files for the entire comparison".
+// https://docs.github.com/en/rest/commits/commits#compare-two-commits
+const compareFileLimit = 300
+
 // Compare is the changed files between a deployed commit and a branch head.
 type Compare struct {
-	Repo   string   `json:"repo"`
-	Base   string   `json:"base"`
-	Head   string   `json:"head"`
-	Ahead  int      `json:"ahead"`
-	Files  []string `json:"files,omitempty"`
-	Status string   `json:"status,omitempty"` // ahead, identical, behind, diverged
+	Repo  string   `json:"repo"`
+	Base  string   `json:"base"`
+	Head  string   `json:"head"`
+	Ahead int      `json:"ahead"`
+	Files []string `json:"files,omitempty"`
+	// FilesRead says Files is every changed file. GitHub lists at most
+	// compareFileLimit of them, on the first page only.
+	FilesRead bool   `json:"filesRead"`
+	Status    string `json:"status,omitempty"` // ahead, identical, behind, diverged
 }
 
 // Target is a repo to read, with the branches services deploy from and the
@@ -369,7 +377,7 @@ func (c *collector) repo(ctx context.Context, tg Target) (Repo, []Compare) {
 			c.problem(scope, fmt.Sprintf("comparing the deployed commit with %s: HTTP %d %v", branch, st, err))
 			continue
 		}
-		cm.Status, cm.Ahead = out.Status, out.AheadBy
+		cm.Status, cm.Ahead, cm.FilesRead = out.Status, out.AheadBy, len(out.Files) < compareFileLimit
 		for _, f := range out.Files {
 			cm.Files = append(cm.Files, f.Filename)
 			if f.Previous != "" {

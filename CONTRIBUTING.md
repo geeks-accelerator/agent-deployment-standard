@@ -14,7 +14,7 @@ The standard gets better when a project finds a better practice and sends it bac
 2. Implement it in `internal/audit/`, with a table test: a passing case, a failing case, a declined case and a "not checked" case.
 3. Keep it read-only and dependency-free.
 4. Run `go vet ./...` and `go test ./...`, then run the scorecard against a real fleet and read the output for false results.
-5. Add a CHANGELOG entry. A new required item, or a stricter one, is a major version.
+5. Add a CHANGELOG entry. From 1.0, a new required item, or a stricter one, is a major version. Before 1.0 it is a minor version, and the entry says what can newly fail.
 
 ## Writing
 

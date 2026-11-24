@@ -2,7 +2,6 @@ package report
 
 import (
 	"bytes"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -93,25 +92,5 @@ func TestHTMLCapacitySection(t *testing.T) {
 	HTML(&buf, capRun(1), nil)
 	if strings.Contains(buf.String(), "<h2>Capacity</h2>") {
 		t.Error("no measurements, no capacity section")
-	}
-}
-
-func TestCapacitySlowStatements(t *testing.T) {
-	cur := capRun(2)
-	for i := 0; i < 25; i++ {
-		cur.SlowStatements = append(cur.SlowStatements, audit.SlowStatement{Project: "alpha", Subject: "supabase alpha-db",
-			Fingerprint: fmt.Sprintf("SELECT <x> FROM t%d WHERE id = ?", i), Count: 1, MaxMs: float64(100 * i), TotalMs: float64(100 * i)})
-	}
-	c := CapacityOf(cur, nil)
-	if c.Empty() || len(c.Slow) != maxSlowRows || c.Slow[0].Total != "2.4 s" || c.Slow[0].Target != "alpha:supabase alpha-db" {
-		t.Fatalf("slow rows: %d, first %+v", len(c.Slow), c.Slow[0])
-	}
-	var buf bytes.Buffer
-	if err := HTML(&buf, cur, nil); err != nil {
-		t.Fatal(err)
-	}
-	out := buf.String()
-	if !strings.Contains(out, "Slow statements, last day") || strings.Contains(out, "SELECT <x>") {
-		t.Error("the slow table should render, with statements escaped")
 	}
 }

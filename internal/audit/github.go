@@ -221,6 +221,8 @@ func (c *checker) ghRepo(project string, r *github.Repo, local *repo.Repo, plan 
 		add("GH-A1", Fail, "workflows without a permissions block: "+strings.Join(noPerms, ", "), strings.Join(noPerms, " "))
 	case r.DefaultToken == "" && local == nil:
 		add("GH-A1", NotChecked, "neither the default token nor the workflows could be read", "")
+	case r.DefaultToken == "":
+		add("GH-A1", NotChecked, "workflows declare permissions, but the default token setting couldn't be read (it needs admin rights on the repo)", "")
 	default:
 		add("GH-A1", Pass, "read-only default token, and workflows declare permissions", "")
 	}
@@ -479,6 +481,10 @@ func (c *checker) crossGitHub(repos map[string]*github.Repo, compares []github.C
 				if isWatched(s.WatchPatterns, s.RootDirectory, f) {
 					watched = append(watched, f)
 				}
+			}
+			if len(watched) == 0 && !cm.FilesRead {
+				add("X-12", NotChecked, fmt.Sprintf("%d newer commits on %s change more files than one compare lists; check the rest by hand", cm.Ahead, branch), "")
+				continue
 			}
 			if len(watched) == 0 {
 				add("X-12", Pass, fmt.Sprintf("%d newer commits on %s, none touching watched files", cm.Ahead, branch), "")

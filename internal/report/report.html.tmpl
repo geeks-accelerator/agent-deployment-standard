@@ -170,14 +170,6 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; }
 {{range .Databases}}<tr><td>{{.Target}}</td><td>{{.Memory}}</td><td>{{.Connections}}</td><td>{{.CacheHit}}</td><td>{{.AvgQuery}}</td><td>{{.Since}}</td><td class="fix">{{range $i, $h := .Hints}}{{if $i}}; {{end}}{{$h}}{{end}}</td></tr>{{end}}
 </table></div>
 {{end}}
-{{if .Slow}}
-<h3 style="margin-top:20px">Slow statements, last day</h3>
-<p class="muted">From each database's slow-statement log, slowest in total first. Every literal value is replaced by ?; a Data API call is named by its function. Shown in this report only, never saved.</p>
-<div class="scroll"><table>
-<tr><th>Database</th><th>Statement</th><th>Times</th><th>Slowest</th><th>Total</th></tr>
-{{range .Slow}}<tr><td>{{.Target}}</td><td><code>{{.Statement}}</code></td><td class="c">{{.Count}}</td><td>{{.Slowest}}</td><td>{{.Total}}</td></tr>{{end}}
-</table></div>
-{{end}}
 {{if .Projects}}
 <h3 style="margin-top:20px">Railway usage this month, as averages</h3>
 <div class="scroll"><table>
