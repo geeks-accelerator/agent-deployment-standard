@@ -24,7 +24,7 @@ import (
 const SchemaVersion = 2
 
 // StandardVersion is the STANDARD.md version these checks implement.
-const StandardVersion = "0.9"
+const StandardVersion = "0.10"
 
 // Level is how much an item matters.
 type Level string
@@ -60,6 +60,22 @@ const (
 	NotChecked Status = "not checked"
 )
 
+// Open reports whether the status is a failure or a warning: something left
+// to do. A decline in writing isn't open, and neither is "not checked".
+func (s Status) Open() bool { return s == Fail || s == Warn }
+
+// Work is the kind of work an item's fix takes. It decides how the reports
+// count what's left: a failure on forty zones is one setting, not forty jobs.
+type Work string
+
+// The kinds of work.
+const (
+	RepoChange Work = "repo"    // a file in the project's repo changes: one pull request per project
+	Setting    Work = "setting" // a provider setting changes: one change, applied wherever it's missing
+	Case       Work = "case"    // each finding needs a look of its own
+	Drill      Work = "drill"   // practised and recorded by hand
+)
+
 // Item is one entry in the standard's checklist.
 type Item struct {
 	ID        string   `json:"id"`
@@ -67,6 +83,7 @@ type Item struct {
 	Level     Level    `json:"level"`
 	AppliesTo string   `json:"appliesTo"`
 	CheckedBy []string `json:"checkedBy"`
+	Work      Work     `json:"-"` // looked up from the checklist, never saved: see ItemFor
 	Fix       string   `json:"fix,omitempty"`
 }
 
@@ -250,7 +267,7 @@ func (r *Results) UnmarshalJSON(b []byte) error {
 			continue // schema 1: the text is on the finding
 		}
 		f.Title, f.Level = it.Title, it.Level
-		if f.Status == Fail || f.Status == Warn {
+		if f.Status.Open() {
 			f.Fix = it.Fix
 		}
 	}
@@ -472,7 +489,7 @@ func (c *checker) add(id, project, service, subject string, st Status, reason, v
 	}
 	f := Finding{ID: id, Level: it.Level, Title: it.Title, Project: project, Service: service, Subject: subject,
 		Status: st, Reason: reason, Value: value}
-	if st == Fail || st == Warn {
+	if st.Open() {
 		f.Fix = it.Fix
 	}
 	c.findings = append(c.findings, f)
@@ -525,7 +542,7 @@ func (c *checker) applyDeclines() {
 	}
 	for i := range c.findings {
 		f := &c.findings[i]
-		if f.Status != Fail && f.Status != Warn {
+		if !f.Status.Open() {
 			continue
 		}
 		for _, d := range byProject[f.Project] {

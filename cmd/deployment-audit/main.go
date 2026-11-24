@@ -478,7 +478,7 @@ func runHistory(args []string, stdout, stderr io.Writer) int {
 
 func runRules(stdout io.Writer) int {
 	for _, it := range audit.Items() {
-		fmt.Fprintf(stdout, "%-6s %-4s %-50s %-28s %s\n", it.ID, it.Level.Short(), it.Title, it.AppliesTo, strings.Join(it.CheckedBy, ", "))
+		fmt.Fprintf(stdout, "%-6s %-4s %-50s %-28s %-16s %s\n", it.ID, it.Level.Short(), it.Title, it.AppliesTo, strings.Join(it.CheckedBy, ", "), it.Work)
 	}
 	return 0
 }

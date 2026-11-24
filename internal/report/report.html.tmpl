@@ -25,6 +25,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 16px 64px; }
 h1 { font-size: 22px; margin: 0 0 4px; }
 h2 { font-size: 17px; margin: 32px 0 12px; }
 h3 { font-size: 15px; margin: 0; }
+h3.sub { margin: 20px 0 8px; }
 .muted { color: var(--muted); }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 16px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
@@ -65,7 +66,8 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; }
     {{if .Trend}}{{.Trend}}<div class="muted">required score over {{.TrendRuns}} runs</div>{{end}}</div>
   <div class="card"><div class="muted">Recommended</div><div class="n">{{.R.Fleet.Recommended}}</div><div class="bar"><span style="width: {{pct .R.Fleet.Recommended}}%"></span></div></div>
   <div class="card"><div class="muted">Next level</div><div class="n">{{.R.Fleet.Next}}</div><div class="bar"><span style="width: {{pct .R.Fleet.Next}}%"></span></div></div>
-  <div class="card"><div class="muted">Required failures</div><div class="n">{{len .Attention}}</div><div class="muted">exit code {{if .R.Failed}}1{{else}}0{{end}}</div></div>
+  <div class="card"><div class="muted">Jobs left</div><div class="n">{{.Work.Jobs}}</div><div class="muted">{{.Work.Counts}}</div>
+    {{if .JobsBefore}}<div class="muted">the run before: {{.JobsBefore}}</div>{{end}}<div class="muted">exit code {{if .R.Failed}}1{{else}}0{{end}}</div></div>
 </div>
 
 {{with .Changes}}
@@ -80,21 +82,32 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; }
 {{if .New}}<p><strong>New:</strong></p><ul class="plain">{{range .New}}<li><span class="badge s-{{.Status}}">{{.Status}}</span> <code>{{.ID}}</code> {{.Project}}{{if .Service}}/{{.Service}}{{end}}{{if .Subject}}:{{.Subject}}{{end}}: {{.Reason}}</li>{{end}}</ul>{{end}}
 {{end}}
 
-{{if .ByItem}}
-<h2>Failures and warnings by item</h2>
+<h2>Work to do</h2>
+<p class="muted">{{.Work.Line}} A job is a case to look into, a setting to change wherever it's missing, or one project's repo changes. Next-level items are shown under each project and never counted.</p>
+
+{{if .Cases}}
+<h3 class="sub">Cases ({{len .Cases}}): each needs a look</h3>
 <div class="scroll"><table>
-<tr><th>Item</th><th>Level</th><th>Count</th><th>Where</th></tr>
-{{range .ByItem}}<tr><td><code>{{.ID}}</code> {{.Title}}</td><td>{{.Level}}</td><td>{{len .Targets}}</td><td class="fix">{{range $i, $t := .Targets}}{{if $i}}, {{end}}{{$t}}{{end}}</td></tr>{{end}}
+<tr><th>Item</th><th>Level</th><th>Target</th><th>Reason</th>{{if .Trend}}<th>Open</th>{{end}}</tr>
+{{range .Cases}}<tr><td><code>{{.ID}}</code><br><span class="muted">{{.Title}}</span></td><td><span class="badge s-{{.Status}}">{{.Status}}</span> {{.Level}}</td><td>{{.Target}}</td><td>{{.Reason}}{{if .Fix}}<div class="fix">Fix: {{.Fix}}</div>{{end}}</td>{{if $.Trend}}<td>{{if .HasAge}}{{.DaysOpen}} days{{end}}</td>{{end}}</tr>{{end}}
 </table></div>
 {{end}}
 
-<h2>Needs attention: required failures{{if .Trend}}, oldest first{{end}}</h2>
-{{if .Attention}}
+{{if .Work.Settings}}
+<h3 class="sub">Settings ({{len .Work.Settings}}): one change, many places</h3>
 <div class="scroll"><table>
-<tr><th>Item</th><th>Target</th><th>Reason</th>{{if .Trend}}<th>Open</th>{{end}}</tr>
-{{range .Attention}}<tr><td><code>{{.ID}}</code><br><span class="muted">{{.Title}}</span></td><td>{{.Target}}</td><td>{{.Reason}}{{if .Fix}}<div class="fix">Fix: {{.Fix}}</div>{{end}}</td>{{if $.Trend}}<td>{{if .HasAge}}{{.DaysOpen}} days{{end}}</td>{{end}}</tr>{{end}}
+<tr><th>Item</th><th>Level</th><th>Places</th><th>Where</th></tr>
+{{range .Work.Settings}}<tr><td><code>{{.ID}}</code> {{.Title}}</td><td>{{.Level}}</td><td>{{len .Targets}}</td><td class="fix">{{range $i, $t := .Targets}}{{if $i}}, {{end}}{{$t}}{{end}}</td></tr>{{end}}
 </table></div>
-{{else}}<p class="muted">No required failures.</p>{{end}}
+{{end}}
+
+{{if .Work.Repos}}
+<h3 class="sub">Repo changes ({{len .Work.Repos}}): one pull request per project</h3>
+<div class="scroll"><table>
+<tr><th>Project</th><th>Required</th><th>Recommended</th><th>Items</th></tr>
+{{range .Work.Repos}}<tr><td>{{if .Project}}<a href="#p-{{anchor .Project}}">{{.Project}}</a>{{else}}{{.Name}}{{end}}</td><td>{{.Required}}</td><td>{{.Recommended}}</td><td class="fix">{{range $i, $id := .IDs}}{{if $i}}, {{end}}{{$id}}{{end}}</td></tr>{{end}}
+</table></div>
+{{end}}
 
 {{if .Fleet}}
 <h2>Fleet-wide</h2>
@@ -110,7 +123,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; }
   <select id="only" aria-label="Show"><option value="all">All projects</option><option value="failing">With required failures</option></select>
 </div>
 {{range .Projects}}
-<details class="project" data-name="{{lower .Name}}" data-failing="{{if gt (len .Attention) 0}}{{range .Attention}}{{if and (eq .Level "required") (eq .Status "fail")}}1{{end}}{{end}}{{end}}">
+<details class="project" id="p-{{anchor .Name}}" data-name="{{lower .Name}}" data-failing="{{if gt (len .Attention) 0}}{{range .Attention}}{{if and (eq .Level "required") (eq .Status "fail")}}1{{end}}{{end}}{{end}}">
 <summary><h3>{{.Name}}</h3>
   <span class="muted">required {{.Score.Required}} · recommended {{.Score.Recommended}} · next {{.Score.Next}}</span>
   {{if .Attention}}<span class="badge s-fail">{{len .Attention}} to look at</span>{{end}}</summary>
@@ -194,6 +207,13 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; }
       d.style.display = show ? '' : 'none';
     });
   }
+  // A link from the repo-changes table opens the project it points at.
+  function reveal() {
+    var d = location.hash && document.getElementById(location.hash.slice(1));
+    if (d && d.tagName === 'DETAILS') { d.style.display = ''; d.open = true; }
+  }
+  window.addEventListener('hashchange', reveal);
+  reveal();
   q.addEventListener('input', apply);
   only.addEventListener('change', apply);
 })();

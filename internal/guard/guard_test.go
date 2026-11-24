@@ -78,10 +78,11 @@ func TestGoLinesAgree(t *testing.T) {
 	}
 }
 
-// checklistRow matches a STANDARD.md §13 row: | ID | Item | Level | Applies to | Checked by |
-var checklistRow = regexp.MustCompile(`(?m)^\| ((?:RW|GH|CF|SB)-[A-Z]\d+|X-\d+) \| ([^|]+) \| (R|Rec|N) \| ([^|]+) \| ([^|]+) \|$`)
+// checklistRow matches a STANDARD.md §13 row: | ID | Item | Level | Applies to | Checked by | Fixed by |
+var checklistRow = regexp.MustCompile(`(?m)^\| ((?:RW|GH|CF|SB)-[A-Z]\d+|X-\d+) \| ([^|]+) \| (R|Rec|N) \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$`)
 
-// The scorecard runs exactly the checklist: same IDs, same levels, same "checked by".
+// The scorecard runs exactly the checklist: same IDs, same levels, same
+// "checked by", same "fixed by".
 func TestChecklistMatchesCode(t *testing.T) {
 	std, err := os.ReadFile(filepath.Join(root, "STANDARD.md"))
 	if err != nil {
@@ -113,6 +114,22 @@ func TestChecklistMatchesCode(t *testing.T) {
 		}
 		if got := strings.Join(it.CheckedBy, ", "); strings.TrimSpace(row[5]) != got {
 			t.Errorf("%s is checked by %q in code but %q in the checklist", it.ID, got, strings.TrimSpace(row[5]))
+		}
+		switch it.Work {
+		case audit.RepoChange, audit.Setting, audit.Case, audit.Drill:
+			if strings.TrimSpace(row[6]) != string(it.Work) {
+				t.Errorf("%s is fixed by %q in code but %q in the checklist", it.ID, it.Work, strings.TrimSpace(row[6]))
+			}
+		default:
+			t.Errorf("%s has no kind of work (%q); every item is repo, setting, case or drill", it.ID, it.Work)
+		}
+		// A drill is what --recorded records, so the two name the same items.
+		recorded := false
+		for _, c := range it.CheckedBy {
+			recorded = recorded || c == "recorded"
+		}
+		if recorded != (it.Work == audit.Drill) {
+			t.Errorf("%s: checked by %q but fixed by %q; drill and recorded go together", it.ID, strings.Join(it.CheckedBy, ", "), it.Work)
 		}
 		if !strings.Contains(string(std), "**"+it.ID+" ") {
 			t.Errorf("%s has a checklist row but no item text (**%s ...**) in STANDARD.md", it.ID, it.ID)

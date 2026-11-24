@@ -2,7 +2,7 @@
 
 **A deployment standard your coding agents follow: Railway, GitHub, Cloudflare and Supabase.** It comes with a read-only scorecard, `deployment-audit`, that checks your live deployments against it, tracks findings over time, and writes a report you can open in a browser.
 
-> **Status: pre-release (v0.12).** Railway, GitHub, Cloudflare and Supabase are scored.
+> **Status: pre-release (v0.13).** Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Quick start
 
@@ -35,7 +35,10 @@ Required ([n])
   FAIL     RW-B3  [project]/[web]       no watch patterns: every push builds and deploys, docs included
   ...
 Score: required [n] of [n], recommended [n] of [n], next level [n] of [n]
-Most common: RW-B3 ×[n], RW-H1 ×[n], ...
+Work: [n] jobs: [n] cases, [n] settings, [n] repo changes. ([n] findings; [n] next-level findings aren't counted.)
+  Cases:         RW-L2 [project]/[service], ...
+  Settings:      RW-V2 ×[n], ...
+  Repo changes:  [project] ([n] required, [n] recommended), ...
 ```
 
 To switch a project over, give its coding agent one line:
@@ -47,6 +50,7 @@ To switch a project over, give its coding agent one line:
 - **Scores every deployment** against [STANDARD.md](STANDARD.md). Each item has an ID, a level, the harm it prevents and a "done when". Required failures exit 1, so it can gate CI or a cron job.
 - **Reads what actually ran.** Railway's service settings can show defaults where a config file or a detected Dockerfile decided otherwise, so the scorecard reads each deployment's manifest.
 - **Respects written decisions.** A project declines an item in its own repo, with the reason, and the decline counts as met.
+- **Counts the work, not the findings.** A finding is one item on one target, so one setting missing on forty zones is forty findings. Every report leads with jobs instead: each case to look into, each setting to change wherever it's missing, and one pull request of repo changes per project.
 - **Tracks findings over time.**
   - `--save history/` keeps one results file per run, and skips the write when nothing changed.
   - `--history history/` shows when each finding first failed, when it was fixed, and whether it came back.

@@ -23,10 +23,11 @@ var page = template.Must(template.New("report.html.tmpl").Funcs(template.FuncMap
 		}
 		return c.Met * 100 / c.Total
 	},
-	"cell":  cell,
-	"lower": strings.ToLower,
-	"date":  func(t time.Time) string { return t.UTC().Format("2006-01-02") },
-	"stamp": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04Z") },
+	"cell":   cell,
+	"anchor": anchor,
+	"lower":  strings.ToLower,
+	"date":   func(t time.Time) string { return t.UTC().Format("2006-01-02") },
+	"stamp":  func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04Z") },
 }).ParseFS(templates, "report.html.tmpl"))
 
 type htmlProject struct {
@@ -55,7 +56,9 @@ type htmlData struct {
 	R          *audit.Results
 	Services   int
 	Projects   []htmlProject
-	Attention  []htmlFinding
+	Work       Work
+	Cases      []htmlFinding // Work.Cases, with how long each has been open
+	JobsBefore string        // the previous saved run's jobs, "" without one
 	Fleet      []htmlFinding
 	Changes    *history.Diff
 	Trend      template.HTML // a small inline SVG, built from numbers only
@@ -65,14 +68,13 @@ type htmlData struct {
 	CantCheck  []audit.Item
 	Generated  string
 	ProjectSel []string
-	ByItem     []ItemGroup
 	Capacity   Capacity
 }
 
 // HTML writes one self-contained report. runs, when given, adds trends and
 // how long each failure has been open; the last run should be r itself or older.
 func HTML(w io.Writer, r *audit.Results, runs []*audit.Results) error {
-	d := htmlData{R: r, ByItem: ByItem(r), Statuses: []audit.Status{audit.Fail, audit.Warn, audit.Declined, audit.NotChecked, audit.Pass},
+	d := htmlData{R: r, Work: WorkOf(r.Findings), Statuses: []audit.Status{audit.Fail, audit.Warn, audit.Declined, audit.NotChecked, audit.Pass},
 		Levels: []audit.Level{audit.Required, audit.Recommended, audit.Next}, CantCheck: r.CantCheck,
 		Generated: r.TakenAt.UTC().Format("2006-01-02 15:04Z")}
 
@@ -90,6 +92,7 @@ func HTML(w io.Writer, r *audit.Results, runs []*audit.Results) error {
 		if len(past) > 0 {
 			diff := history.Compare(past[len(past)-1], r)
 			d.Changes = &diff
+			d.JobsBefore = WorkOf(past[len(past)-1].Findings).Short()
 		}
 		d.Trend, d.TrendRuns = trend(all)
 	}
@@ -103,11 +106,6 @@ func HTML(w io.Writer, r *audit.Results, runs []*audit.Results) error {
 
 	services := map[string]bool{}
 	byProject := map[string]*htmlProject{}
-	order := map[string]int{}
-	titles := map[string]audit.Item{}
-	for i, it := range audit.Items() {
-		order[it.ID], titles[it.ID] = i, it
-	}
 	cells := map[string]map[string]map[string]audit.Status{} // project -> item -> service -> status
 	for _, f := range r.Findings {
 		if f.Project == "" {
@@ -120,11 +118,8 @@ func HTML(w io.Writer, r *audit.Results, runs []*audit.Results) error {
 			byProject[f.Project] = p
 			cells[f.Project] = map[string]map[string]audit.Status{}
 		}
-		if f.Status == audit.Fail || f.Status == audit.Warn {
+		if f.Status.Open() {
 			p.Attention = append(p.Attention, wrap(f))
-			if f.Level == audit.Required && f.Status == audit.Fail {
-				d.Attention = append(d.Attention, wrap(f))
-			}
 		}
 		if f.Service == "" || f.Subject != "" {
 			p.Other = append(p.Other, wrap(f))
@@ -147,9 +142,10 @@ func HTML(w io.Writer, r *audit.Results, runs []*audit.Results) error {
 		for id := range cells[name] {
 			ids = append(ids, id)
 		}
-		sort.Slice(ids, func(i, j int) bool { return order[ids[i]] < order[ids[j]] })
+		sort.Slice(ids, func(i, j int) bool { return audit.ItemIndex(ids[i]) < audit.ItemIndex(ids[j]) })
 		for _, id := range ids {
-			row := htmlRow{ID: id, Title: titles[id].Title, Level: titles[id].Level}
+			it, _ := audit.ItemFor(id)
+			row := htmlRow{ID: id, Title: it.Title, Level: it.Level}
 			for _, s := range p.Services {
 				row.Cells = append(row.Cells, cells[name][id][s])
 			}
@@ -158,7 +154,9 @@ func HTML(w io.Writer, r *audit.Results, runs []*audit.Results) error {
 		d.Projects = append(d.Projects, *p)
 		d.ProjectSel = append(d.ProjectSel, name)
 	}
-	sort.SliceStable(d.Attention, func(i, j int) bool { return d.Attention[i].DaysOpen > d.Attention[j].DaysOpen })
+	for _, f := range d.Work.Cases {
+		d.Cases = append(d.Cases, wrap(f))
+	}
 	return page.Execute(w, d)
 }
 

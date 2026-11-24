@@ -42,7 +42,7 @@ func Text(w io.Writer, r *audit.Results, verbose bool) {
 	group("Required", func(f audit.Finding) bool { return f.Level == audit.Required && f.Status == audit.Fail })
 	group("Required warnings", func(f audit.Finding) bool { return f.Level == audit.Required && f.Status == audit.Warn })
 	group("Recommended", func(f audit.Finding) bool {
-		return f.Level == audit.Recommended && (f.Status == audit.Fail || f.Status == audit.Warn)
+		return f.Level == audit.Recommended && f.Status.Open()
 	})
 	group("Next level", func(f audit.Finding) bool { return f.Level == audit.Next && f.Status == audit.Warn })
 	group("Declined in writing", func(f audit.Finding) bool { return f.Status == audit.Declined })
@@ -52,15 +52,8 @@ func Text(w io.Writer, r *audit.Results, verbose bool) {
 	notChecked(w, r)
 
 	fmt.Fprintf(w, "\nScore: required %s, recommended %s, next level %s\n", r.Fleet.Required, r.Fleet.Recommended, r.Fleet.Next)
-	if groups := ByItem(r); len(groups) > 0 {
-		var parts []string
-		for i, g := range groups {
-			if i == 10 {
-				break
-			}
-			parts = append(parts, fmt.Sprintf("%s ×%d", g.ID, len(g.Targets)))
-		}
-		fmt.Fprintf(w, "Most common: %s\n", strings.Join(parts, ", "))
+	if work := WorkOf(r.Findings); work.Findings > 0 {
+		fmt.Fprint(w, workText(work))
 	}
 
 	if len(r.Projects) > 0 {
@@ -172,18 +165,34 @@ func HistoryText(w io.Writer, runs []*audit.Results, entries []history.Entry, pr
 			fixed = append(fixed, e)
 		}
 	}
-	rank := map[audit.Level]int{audit.Required: 0, audit.Recommended: 1, audit.Next: 2}
 	sort.SliceStable(open, func(i, j int) bool {
 		a, b := open[i], open[j]
 		if !a.OpenSince.Equal(*b.OpenSince) {
 			return a.OpenSince.Before(*b.OpenSince)
 		}
-		if rank[a.Latest.Level] != rank[b.Latest.Level] {
-			return rank[a.Latest.Level] < rank[b.Latest.Level]
+		if levelRank[a.Latest.Level] != levelRank[b.Latest.Level] {
+			return levelRank[a.Latest.Level] < levelRank[b.Latest.Level]
 		}
 		return a.Latest.Status == audit.Fail && b.Latest.Status != audit.Fail
 	})
 	sort.SliceStable(fixed, func(i, j int) bool { return fixed[i].FixedAt.After(*fixed[j].FixedAt) })
+	of := func(r *audit.Results) Work {
+		if project == "" {
+			return WorkOf(r.Findings)
+		}
+		var fs []audit.Finding
+		for _, f := range r.Findings {
+			if f.Project == project {
+				fs = append(fs, f)
+			}
+		}
+		return WorkOf(fs)
+	}
+	fmt.Fprintf(w, "\n%s\n", of(runs[len(runs)-1]).Line())
+	if n := len(runs); n > 1 {
+		prev := runs[n-2]
+		fmt.Fprintf(w, "The run before, %s: %s.\n", prev.TakenAt.UTC().Format("2006-01-02 15:04Z"), of(prev).Short())
+	}
 	fmt.Fprintf(w, "\nOpen (%d), oldest first\n", len(open))
 	for _, e := range open {
 		reg := ""
@@ -197,43 +206,6 @@ func HistoryText(w io.Writer, runs []*audit.Results, entries []history.Entry, pr
 	for _, e := range fixed {
 		fmt.Fprintf(w, "  %-8s %-6s %-48s fixed %s\n", "FIXED", e.Latest.ID, trunc(e.Latest.Target(), 48), e.FixedAt.UTC().Format("2006-01-02"))
 	}
-}
-
-// ItemGroup is one item's failures and warnings across the fleet.
-type ItemGroup struct {
-	ID, Title string
-	Level     audit.Level
-	Targets   []string
-}
-
-// ByItem groups failures and warnings by item: required first, then the
-// most widespread.
-func ByItem(r *audit.Results) []ItemGroup {
-	idx := map[string]int{}
-	var out []ItemGroup
-	for _, f := range r.Findings {
-		if f.Status != audit.Fail && f.Status != audit.Warn {
-			continue
-		}
-		if f.Level == audit.Next {
-			continue
-		}
-		i, ok := idx[f.ID]
-		if !ok {
-			i = len(out)
-			idx[f.ID] = i
-			out = append(out, ItemGroup{ID: f.ID, Title: f.Title, Level: f.Level})
-		}
-		out[i].Targets = append(out[i].Targets, f.Target())
-	}
-	rank := map[audit.Level]int{audit.Required: 0, audit.Recommended: 1, audit.Next: 2}
-	sort.SliceStable(out, func(i, j int) bool {
-		if rank[out[i].Level] != rank[out[j].Level] {
-			return rank[out[i].Level] < rank[out[j].Level]
-		}
-		return len(out[i].Targets) > len(out[j].Targets)
-	})
-	return out
 }
 
 func label(s audit.Status) string {

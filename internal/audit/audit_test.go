@@ -579,3 +579,21 @@ func TestDrainingVariable(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAndItemLookup(t *testing.T) {
+	for st, want := range map[Status]bool{Fail: true, Warn: true, Pass: false, Declined: false, NotChecked: false} {
+		if st.Open() != want {
+			t.Errorf("%q.Open() = %v; want %v", st, !want, want)
+		}
+	}
+	first := Items()[0]
+	if it, ok := ItemFor(first.ID); !ok || it.Title != first.Title || it.Work == "" {
+		t.Errorf("ItemFor(%q) = %+v, %v", first.ID, it, ok)
+	}
+	if _, ok := ItemFor("ZZ-1"); ok {
+		t.Error("ItemFor found an item the checklist doesn't have")
+	}
+	if ItemIndex(first.ID) != 0 || ItemIndex("ZZ-1") != len(Items()) {
+		t.Errorf("ItemIndex: first %d, unknown %d; want 0 and %d", ItemIndex(first.ID), ItemIndex("ZZ-1"), len(Items()))
+	}
+}

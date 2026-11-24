@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.13.0 (2026-11-24)
+
+Jobs, not findings. Nothing can newly fail: no check changes, and results files are unchanged. The standard is 0.10.
+
+- **Every item says what kind of work its fix is.** STANDARD.md §13 has a "Fixed by" column: `repo` (a change in the project's repo), `setting` (a provider setting), `case` (each one needs its own look) or `drill` (practised and recorded). A guard test keeps the column and the code in step, and keeps `drill` to the items checked by `recorded`.
+- **Every report leads with the jobs left.** A finding is one item on one target, so a setting missing on forty zones is forty findings. A job is one case, one setting changed wherever it's missing, or one project's repo changes in a single pull request.
+  - The terminal report ends with a `Work:` summary in place of `Most common:`. On a one-project run it is that project's to-do list.
+  - `--history` opens with the job count and the previous saved run's. `--project` counts that project's work.
+  - `--matrix` has a "Work to do" section first: cases, then settings, then repo changes by project. Its "Fleet-wide" section no longer lists what passed.
+  - The HTML report has a "Jobs left" card and the same three lists, in place of the "Required failures" card, the by-item table and the "Needs attention" table. Cases keep their age and fix.
+  - `--rules` prints each item's kind.
+- **Nothing is saved for this.** The kinds come from the checklist in code, so every run already in a history folder is counted the same way.
+
 ## 0.12.1 (2026-11-20)
 
 Nothing can newly fail. RW-R4 now warns, instead of failing as "unset", when a service's draining time is set only by the `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` variable: Railway reads it, but it doesn't show in the service's settings and the scorecard reads variable names, never values. With the variable and the setting both set, the setting is scored and the reason names the second source.

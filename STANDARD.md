@@ -2,13 +2,13 @@
 
 **What it is:** a common standard for how coding agents set up and run deployments on Railway, GitHub, Cloudflare and Supabase. It's built from one fleet's measured configuration and failures, checked against the providers' own documentation (§13), and scored by `deployment-audit`.
 **Scorecard:** `deployment-audit` (see the [README](README.md))
-**Version:** 0.9 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
+**Version:** 0.10 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
 **Last verified:** 2026-11-19
 
 > **Start here**
 > 1. Score your fleet: `deployment-audit --repos-under ~/projects`. It only reads.
 > 2. Check §3 for the items that apply to each service.
-> 3. Fix required failures first. Each line names an item ID and the reason.
+> 3. Fix required failures first. Each line names an item ID and the reason, and the "Work" summary says how many jobs they come to.
 > 4. Decline in writing what doesn't fit your project (principle 6), then fix the recommended items.
 > 5. Save each run (`--save history/`) so you can see what was fixed and what came back.
 > 6. Re-score after every deployment change, and at least monthly.
@@ -22,6 +22,7 @@
   - **Next level**, when it's worth it at higher scale or risk. It's shown, and never fails.
 - **Items apply by kind.** A database item doesn't apply to a website. §3 says which items apply to which services.
 - **Checked by** says how an item is verified: **score** (the scorecard reads it), **test** (a guard test in the project's own CI) or **review** (someone reads the code). The scorecard lists the test and review items on every run, because a high score is not full coverage.
+- **Fixed by** says what kind of work the fix is: **repo** (a change in the project's repo, which its agent makes), **setting** (a provider setting, which the owner changes or approves), **case** (something to look into on its own) or **drill** (practised and recorded). The scorecard counts what's left in jobs, not findings: one project's repo changes are one job, and one setting missing in forty places is one job.
 
 ---
 
@@ -541,120 +542,121 @@ Project-specific notes:
 - `--save history/` writes one results file per run, and skips the write when nothing changed.
 - `--history history/` shows each finding's timeline: first seen, fixed, regressed, days open.
 - `--compare FILE` lists what changed since a previous run, item by item. Compare items, not totals: the number of items that apply grows as a fleet adds services.
+- Every report leads with the jobs left: cases, settings and repo changes. Plan from that count, not from the number of findings, which grows with every service, zone and repo an item applies to.
 - `--matrix` writes a Markdown status page for agents; `--html FILE` writes one self-contained report for people.
 
 ## 13. The standard checklist
 
-Level: **R** required, **Rec** recommended, **N** next level. Checked by: **score**, **test**, **review**, **recorded**.
+Level: **R** required, **Rec** recommended, **N** next level. Checked by: **score**, **test**, **review**, **recorded**. Fixed by: **repo** (a change in the project's repo), **setting** (a provider setting), **case** (each one needs a look of its own), **drill** (practised and recorded).
 
-| ID | Item | Level | Applies to | Checked by |
-|---|---|---|---|---|
-| RW-C1 | Config as code in the repo | R | repo-backed services | score |
-| RW-C2 | Railway reads no railway.json or railway.toml | R | every service | score |
-| RW-C3 | Variables stay out of the config file | R | repos with an IaC file | score, review |
-| RW-C4 | Live config matches the repo | Rec | repo-backed services | test |
-| RW-B1 | A current builder | R | repo-backed services | score |
-| RW-B2 | No watch pattern of /** | R | services with watch patterns | score |
-| RW-B3 | Watch patterns skip docs and Markdown | R | repo-backed services | score |
-| RW-B4 | One runtime version, pinned | Rec | repos | score |
-| RW-B5 | The build context leaves out docs and data | Rec | repos with docs/ or data/ | score |
-| RW-B6 | Builds don't depend on unpinned network fetches | Rec | repo-backed services | review |
-| RW-G1 | Production deploys from an allowed branch | R | repo-backed services | score |
-| RW-G2 | Deploys wait for CI where checks are required | Rec | repo-backed services | review |
-| RW-G3 | Services deploy from git | Rec | services not built from an image | score |
-| RW-R1 | The start command runs the process directly | R | web, worker | score, test |
-| RW-R2 | In-flight work finishes on SIGTERM | R | web, worker | test |
-| RW-R3 | The restart policy recovers | R | every service | score |
-| RW-R4 | Services that do work drain for at least 30 s | Rec | web, worker, cron | score |
-| RW-R5 | Draining covers the longest request | Rec | web that streams or uploads | review |
-| RW-R6 | The web process listens on $PORT | R | web | score, review |
-| RW-H1 | A health check that isn't the homepage | R | web | score |
-| RW-H2 | The health check reports real state | R | web, worker | test, review |
-| RW-H3 | Health check timeout set, 10 to 120 s | Rec | web | score |
-| RW-H4 | Long-running workers exit when stalled | Rec | worker | test, review |
-| RW-I1 | Images are pinned | R | image-backed services | score |
-| RW-I2 | Dockerfile base images are pinned | Rec | repos with a Dockerfile | score |
-| RW-E1 | One public entry point | Rec | web | score |
-| RW-E2 | Workers and cron have no public domain | Rec | worker, cron | score |
-| RW-E3 | The workspace restricts public TCP proxies | Rec | workspaces | score |
-| RW-V1 | Databases have no public TCP proxy | R | database | score |
-| RW-V2 | Every volume has a backup schedule | R | volumes | score |
-| RW-V3 | A restore has been done | N | volumes | recorded |
-| RW-V4 | Volumes have headroom | R | volumes | score |
-| RW-M1 | Schema changes are ordered around the deploy | Rec | services with a database | review |
-| RW-L1 | The latest deployment didn't fail | R | every service | score |
-| RW-L2 | No deployment waits for approval over an hour | R | every service | score |
-| RW-L3 | Nothing stuck building over 30 minutes | Rec | every service | score |
-| RW-L4 | Web services have an active deployment | R | web | score |
-| RW-L5 | Deployed within 180 days | Rec | every service | score |
-| RW-L6 | No variable change waits for a deploy | Rec | every service | score |
-| RW-L7 | No crash loops | R | every service | score |
-| RW-L8 | Crons keep running | R | cron services | score |
-| RW-L9 | Few failed requests | Rec | web services | score |
-| RW-L10 | Memory stays under its limit | Rec | every service | score |
-| RW-F1 | Every project has a service | Rec | projects | score |
-| RW-F2 | Project names are unique across workspaces | Rec | projects | score |
-| RW-F3 | The repo carries the pointer stub, pinned | Rec | repos | score |
-| RW-N1 | Critical services run more than one replica | N | critical services | score |
-| RW-T1 | A rollback has been done | N | web | recorded |
-| GH-D1 | Dependabot alerts are on | R | repos that deploy | score |
-| GH-D2 | Dependabot security updates are on | R | repos that deploy | score |
-| GH-D3 | dependabot.yml covers every ecosystem and Actions | R | repos that deploy | score |
-| GH-D4 | No critical alert open over 7 days, no high over 30 | R | repos that deploy | score |
-| GH-O1 | The org requires 2FA | R | orgs | score |
-| GH-O2 | New repos get Dependabot by default | Rec | orgs | score |
-| GH-S1 | Secret scanning is on | R | repos whose plan offers it | score |
-| GH-S2 | Push protection is on | R | repos whose plan offers it | score |
-| GH-S3 | No open secret-scanning alerts | R | repos whose plan offers it | score |
-| GH-S4 | CodeQL on public repos | Rec | public repos | score |
-| GH-B1 | The deploy branch blocks force pushes and deletion | R | deploy branches, where the plan offers protection | score |
-| GH-B2 | The deploy branch requires status checks | Rec | deploy branches with CI, where the plan offers protection | score |
-| GH-A1 | Workflows declare permissions; the default token is read-only | R | repos with workflows | score |
-| GH-A2 | Actions are pinned | Rec | repos with workflows | score |
-| GH-A3 | id-token: write only in release workflows | Rec | repos with workflows | score, review |
-| GH-C1 | Push workflows are branch-limited and skip docs | R | repos with push workflows | score |
-| GH-C2 | Push workflows cancel superseded runs | R | repos with push workflows | score |
-| GH-C3 | Every job has a timeout | Rec | repos with workflows | score |
-| GH-C4 | Heavy suites run off the push path | Rec | repos with workflows | review |
-| GH-C5 | Schedules run at most daily | Rec | repos with scheduled workflows | score |
-| GH-C6 | Linux runners only | Rec | repos with workflows | score |
-| GH-P1 | Public repos have SECURITY.md and a license | R | public repos | score |
-| GH-P2 | Visibility matches intent | R | repos, when the fleet lists its public repos | score |
-| CF-S1 | SSL mode is Full | R | zones serving Railway domains | score |
-| CF-S2 | HTTPS always, TLS 1.2 minimum | R | zones serving Railway domains | score |
-| CF-S3 | HSTS is on | Rec | zones serving Railway domains | score |
-| CF-D1 | DNSSEC is on | Rec | zones serving Railway domains | score |
-| CF-K1 | Cache rules never cache API paths or every path | R | zones serving Railway domains | score |
-| CF-K2 | robots.txt changes are purged | Rec | zones serving Railway domains | review |
-| CF-E1 | Development Mode is off | Rec | zones serving Railway domains | score |
-| CF-T1 | Automation uses scoped API tokens | R | Cloudflare accounts | review |
-| SB-A1 | The Security Advisor reports no errors | R | Supabase projects | score |
-| SB-A2 | The Performance Advisor reports no errors | Rec | Supabase projects | score |
-| SB-B1 | The database is backed up daily | R | Supabase projects | score |
-| SB-B2 | Point-in-time recovery where loss is costly | N | Supabase projects | score |
-| SB-P1 | The project is running on supported Postgres | R | Supabase projects | score |
-| SB-P2 | Memory fits the compute | Rec | Supabase projects | score |
-| SB-P3 | Connections have headroom | Rec | Supabase projects | score |
-| SB-P4 | No long-running transaction | Rec | Supabase projects | score |
-| SB-N1 | Database connections must use SSL | Rec | Supabase projects | score |
-| SB-D1 | The database disk has headroom | R | Supabase projects | score |
-| SB-D2 | Disk autoscale can still grow | Rec | Supabase projects on paid plans | score |
-| SB-D3 | Free plan databases stay under quota | R | Supabase projects on the Free plan | score |
-| SB-D4 | No replication slot holds WAL | Rec | Supabase projects | score |
-| SB-C1 | config.toml is validated in CI | R | repos with supabase/config.toml | test |
-| SB-C2 | Migrations in the repo match production | Rec | repos with supabase/migrations | test |
-| SB-T1 | A restore has been practised | N | Supabase projects | recorded |
-| X-1 | Railway custom domains are proxied to their target | R | Railway custom domains | score |
-| X-2 | No DNS record points at a Railway target that's gone | R | zones serving Railway domains | score |
-| X-3 | Cloudflare doesn't cache the health check | R | web services behind Cloudflare | score |
-| X-4 | Railway services run near their Supabase database | Rec | Railway projects using Supabase | score |
-| X-5 | Services reach Postgres through the pooler | Rec | Railway services using Supabase | review |
-| X-6 | No secret-looking variable reaches a client build | R | every service | score |
-| X-7 | Railway's CI wait is backed by required checks | Rec | services that wait for CI | score |
-| X-8 | The source repo and deploy branch exist, unarchived | R | services built from a repo | score |
-| X-9 | Railway deploys the repo's default branch | Rec | services built from a repo | score |
-| X-11 | Each custom domain has a working certificate | Rec | Railway custom domains | score |
-| X-12 | The live commit includes every watched change | R | services built from a repo | score |
+| ID | Item | Level | Applies to | Checked by | Fixed by |
+|---|---|---|---|---|---|
+| RW-C1 | Config as code in the repo | R | repo-backed services | score | repo |
+| RW-C2 | Railway reads no railway.json or railway.toml | R | every service | score | repo |
+| RW-C3 | Variables stay out of the config file | R | repos with an IaC file | score, review | repo |
+| RW-C4 | Live config matches the repo | Rec | repo-backed services | test | repo |
+| RW-B1 | A current builder | R | repo-backed services | score | repo |
+| RW-B2 | No watch pattern of /** | R | services with watch patterns | score | repo |
+| RW-B3 | Watch patterns skip docs and Markdown | R | repo-backed services | score | repo |
+| RW-B4 | One runtime version, pinned | Rec | repos | score | repo |
+| RW-B5 | The build context leaves out docs and data | Rec | repos with docs/ or data/ | score | repo |
+| RW-B6 | Builds don't depend on unpinned network fetches | Rec | repo-backed services | review | repo |
+| RW-G1 | Production deploys from an allowed branch | R | repo-backed services | score | setting |
+| RW-G2 | Deploys wait for CI where checks are required | Rec | repo-backed services | review | setting |
+| RW-G3 | Services deploy from git | Rec | services not built from an image | score | setting |
+| RW-R1 | The start command runs the process directly | R | web, worker | score, test | repo |
+| RW-R2 | In-flight work finishes on SIGTERM | R | web, worker | test | repo |
+| RW-R3 | The restart policy recovers | R | every service | score | repo |
+| RW-R4 | Services that do work drain for at least 30 s | Rec | web, worker, cron | score | repo |
+| RW-R5 | Draining covers the longest request | Rec | web that streams or uploads | review | repo |
+| RW-R6 | The web process listens on $PORT | R | web | score, review | repo |
+| RW-H1 | A health check that isn't the homepage | R | web | score | repo |
+| RW-H2 | The health check reports real state | R | web, worker | test, review | repo |
+| RW-H3 | Health check timeout set, 10 to 120 s | Rec | web | score | repo |
+| RW-H4 | Long-running workers exit when stalled | Rec | worker | test, review | repo |
+| RW-I1 | Images are pinned | R | image-backed services | score | setting |
+| RW-I2 | Dockerfile base images are pinned | Rec | repos with a Dockerfile | score | repo |
+| RW-E1 | One public entry point | Rec | web | score | setting |
+| RW-E2 | Workers and cron have no public domain | Rec | worker, cron | score | setting |
+| RW-E3 | The workspace restricts public TCP proxies | Rec | workspaces | score | setting |
+| RW-V1 | Databases have no public TCP proxy | R | database | score | setting |
+| RW-V2 | Every volume has a backup schedule | R | volumes | score | setting |
+| RW-V3 | A restore has been done | N | volumes | recorded | drill |
+| RW-V4 | Volumes have headroom | R | volumes | score | case |
+| RW-M1 | Schema changes are ordered around the deploy | Rec | services with a database | review | repo |
+| RW-L1 | The latest deployment didn't fail | R | every service | score | case |
+| RW-L2 | No deployment waits for approval over an hour | R | every service | score | case |
+| RW-L3 | Nothing stuck building over 30 minutes | Rec | every service | score | case |
+| RW-L4 | Web services have an active deployment | R | web | score | case |
+| RW-L5 | Deployed within 180 days | Rec | every service | score | case |
+| RW-L6 | No variable change waits for a deploy | Rec | every service | score | case |
+| RW-L7 | No crash loops | R | every service | score | case |
+| RW-L8 | Crons keep running | R | cron services | score | case |
+| RW-L9 | Few failed requests | Rec | web services | score | case |
+| RW-L10 | Memory stays under its limit | Rec | every service | score | case |
+| RW-F1 | Every project has a service | Rec | projects | score | case |
+| RW-F2 | Project names are unique across workspaces | Rec | projects | score | case |
+| RW-F3 | The repo carries the pointer stub, pinned | Rec | repos | score | repo |
+| RW-N1 | Critical services run more than one replica | N | critical services | score | setting |
+| RW-T1 | A rollback has been done | N | web | recorded | drill |
+| GH-D1 | Dependabot alerts are on | R | repos that deploy | score | setting |
+| GH-D2 | Dependabot security updates are on | R | repos that deploy | score | setting |
+| GH-D3 | dependabot.yml covers every ecosystem and Actions | R | repos that deploy | score | repo |
+| GH-D4 | No critical alert open over 7 days, no high over 30 | R | repos that deploy | score | case |
+| GH-O1 | The org requires 2FA | R | orgs | score | setting |
+| GH-O2 | New repos get Dependabot by default | Rec | orgs | score | setting |
+| GH-S1 | Secret scanning is on | R | repos whose plan offers it | score | setting |
+| GH-S2 | Push protection is on | R | repos whose plan offers it | score | setting |
+| GH-S3 | No open secret-scanning alerts | R | repos whose plan offers it | score | case |
+| GH-S4 | CodeQL on public repos | Rec | public repos | score | setting |
+| GH-B1 | The deploy branch blocks force pushes and deletion | R | deploy branches, where the plan offers protection | score | setting |
+| GH-B2 | The deploy branch requires status checks | Rec | deploy branches with CI, where the plan offers protection | score | setting |
+| GH-A1 | Workflows declare permissions; the default token is read-only | R | repos with workflows | score | repo |
+| GH-A2 | Actions are pinned | Rec | repos with workflows | score | repo |
+| GH-A3 | id-token: write only in release workflows | Rec | repos with workflows | score, review | repo |
+| GH-C1 | Push workflows are branch-limited and skip docs | R | repos with push workflows | score | repo |
+| GH-C2 | Push workflows cancel superseded runs | R | repos with push workflows | score | repo |
+| GH-C3 | Every job has a timeout | Rec | repos with workflows | score | repo |
+| GH-C4 | Heavy suites run off the push path | Rec | repos with workflows | review | repo |
+| GH-C5 | Schedules run at most daily | Rec | repos with scheduled workflows | score | repo |
+| GH-C6 | Linux runners only | Rec | repos with workflows | score | repo |
+| GH-P1 | Public repos have SECURITY.md and a license | R | public repos | score | repo |
+| GH-P2 | Visibility matches intent | R | repos, when the fleet lists its public repos | score | setting |
+| CF-S1 | SSL mode is Full | R | zones serving Railway domains | score | setting |
+| CF-S2 | HTTPS always, TLS 1.2 minimum | R | zones serving Railway domains | score | setting |
+| CF-S3 | HSTS is on | Rec | zones serving Railway domains | score | setting |
+| CF-D1 | DNSSEC is on | Rec | zones serving Railway domains | score | setting |
+| CF-K1 | Cache rules never cache API paths or every path | R | zones serving Railway domains | score | case |
+| CF-K2 | robots.txt changes are purged | Rec | zones serving Railway domains | review | case |
+| CF-E1 | Development Mode is off | Rec | zones serving Railway domains | score | setting |
+| CF-T1 | Automation uses scoped API tokens | R | Cloudflare accounts | review | setting |
+| SB-A1 | The Security Advisor reports no errors | R | Supabase projects | score | case |
+| SB-A2 | The Performance Advisor reports no errors | Rec | Supabase projects | score | case |
+| SB-B1 | The database is backed up daily | R | Supabase projects | score | setting |
+| SB-B2 | Point-in-time recovery where loss is costly | N | Supabase projects | score | setting |
+| SB-P1 | The project is running on supported Postgres | R | Supabase projects | score | case |
+| SB-P2 | Memory fits the compute | Rec | Supabase projects | score | case |
+| SB-P3 | Connections have headroom | Rec | Supabase projects | score | case |
+| SB-P4 | No long-running transaction | Rec | Supabase projects | score | case |
+| SB-N1 | Database connections must use SSL | Rec | Supabase projects | score | setting |
+| SB-D1 | The database disk has headroom | R | Supabase projects | score | case |
+| SB-D2 | Disk autoscale can still grow | Rec | Supabase projects on paid plans | score | case |
+| SB-D3 | Free plan databases stay under quota | R | Supabase projects on the Free plan | score | case |
+| SB-D4 | No replication slot holds WAL | Rec | Supabase projects | score | case |
+| SB-C1 | config.toml is validated in CI | R | repos with supabase/config.toml | test | repo |
+| SB-C2 | Migrations in the repo match production | Rec | repos with supabase/migrations | test | repo |
+| SB-T1 | A restore has been practised | N | Supabase projects | recorded | drill |
+| X-1 | Railway custom domains are proxied to their target | R | Railway custom domains | score | setting |
+| X-2 | No DNS record points at a Railway target that's gone | R | zones serving Railway domains | score | case |
+| X-3 | Cloudflare doesn't cache the health check | R | web services behind Cloudflare | score | case |
+| X-4 | Railway services run near their Supabase database | Rec | Railway projects using Supabase | score | case |
+| X-5 | Services reach Postgres through the pooler | Rec | Railway services using Supabase | review | case |
+| X-6 | No secret-looking variable reaches a client build | R | every service | score | case |
+| X-7 | Railway's CI wait is backed by required checks | Rec | services that wait for CI | score | setting |
+| X-8 | The source repo and deploy branch exist, unarchived | R | services built from a repo | score | case |
+| X-9 | Railway deploys the repo's default branch | Rec | services built from a repo | score | setting |
+| X-11 | Each custom domain has a working certificate | Rec | Railway custom domains | score | case |
+| X-12 | The live commit includes every watched change | R | services built from a repo | score | case |
 
 ## 14. Specs and sources
 

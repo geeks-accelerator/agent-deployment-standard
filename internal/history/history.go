@@ -115,8 +115,6 @@ func LoadFile(path string) (*audit.Results, error) {
 	return &r, nil
 }
 
-func bad(s audit.Status) bool { return s == audit.Fail || s == audit.Warn }
-
 // Entry is one finding's history.
 type Entry struct {
 	Key         string        `json:"key"`
@@ -159,7 +157,7 @@ func Timeline(runs []*audit.Results) []Entry {
 			}
 			s.e.Latest, s.e.Gone = f, false
 			switch {
-			case bad(f.Status) && !s.wasBad:
+			case f.Status.Open() && !s.wasBad:
 				t := at
 				if s.e.FirstBad == nil {
 					s.e.FirstBad = &t
@@ -168,7 +166,7 @@ func Timeline(runs []*audit.Results) []Entry {
 				}
 				s.e.OpenSince = &t
 				s.wasBad = true
-			case !bad(f.Status) && f.Status != audit.NotChecked && s.wasBad:
+			case !f.Status.Open() && f.Status != audit.NotChecked && s.wasBad:
 				t := at
 				s.e.FixedAt, s.e.OpenSince, s.wasBad, s.fixedEv = &t, nil, false, true
 			}
@@ -213,14 +211,14 @@ func Compare(prev, cur *audit.Results) Diff {
 		switch {
 		case !ok:
 			d.NowApply = append(d.NowApply, f)
-			if bad(f.Status) {
+			if f.Status.Open() {
 				d.New = append(d.New, f)
 			}
-		case bad(o.Status) && !bad(f.Status) && f.Status != audit.NotChecked:
+		case o.Status.Open() && !f.Status.Open() && f.Status != audit.NotChecked:
 			d.Fixed = append(d.Fixed, f)
-		case !bad(o.Status) && bad(f.Status):
+		case !o.Status.Open() && f.Status.Open():
 			d.New = append(d.New, f)
-		case bad(f.Status) && (o.Status != f.Status || o.Value != f.Value):
+		case f.Status.Open() && (o.Status != f.Status || o.Value != f.Value):
 			d.Changed = append(d.Changed, f)
 		default:
 			d.Unchanged++

@@ -14,7 +14,7 @@ Everything below is for that agent.
    - Keep project-specific notes there.
    - Add one rule for yourself: after changing deployment settings, run the scorecard again.
 
-3. **Fix what it reports,** required items first. STANDARD.md has the reason and the fix for each ID. Four rules:
+3. **Fix what it reports,** required items first. STANDARD.md has the reason and the fix for each ID. The scorecard's "Work" lines sort it for you: "Repo changes" are yours to make in one pull request, "Settings" are the owner's to change (step 6), and "Cases" each need a look before anyone changes anything. Four rules:
    - **Change Railway settings in `.railway/railway.ts`** (or `.py`/`.go`, matching the repo's language), preview with `railway config plan`, and **ask the owner before `railway config apply`**.
    - **Decline in writing.** If an item doesn't fit, add `- RW-ID: reason` (or `- RW-ID (service): reason`) under "Declined items" in the stub. Never fake a pass.
    - **Every restriction names the harm it prevents.** Don't add approval gates, replicas or CI runs "to be safe".
@@ -27,7 +27,7 @@ Everything below is for that agent.
 
 5. **Re-score and report.** Run the scorecard again and report the before and after: the score per level, what's fixed, and what you declined and why.
 
-6. **Ask the owner before anything public or hard to undo:** `railway config apply` or `cutover`, deleting a service or volume, changing a domain or DNS, database migrations, repo or org settings.
+6. **Ask the owner before anything public or hard to undo,** and for every item the checklist marks "fixed by setting": `railway config apply` or `cutover`, deleting a service or volume, changing a domain or DNS, database migrations, repo or org settings.
 
 ## Lessons from the fleet the standard came from
 

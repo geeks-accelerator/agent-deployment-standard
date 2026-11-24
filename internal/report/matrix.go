@@ -52,6 +52,9 @@ func Matrix(w io.Writer, r *audit.Results, command string) {
 	}
 	fmt.Fprintf(w, "**Fleet:** required %s, recommended %s, next level %s.\n\n", r.Fleet.Required, r.Fleet.Recommended, r.Fleet.Next)
 
+	workMatrix(w, WorkOf(r.Findings))
+
+	fmt.Fprintf(w, "## Projects\n\n")
 	fmt.Fprintln(w, "| Project | Required | Recommended | Next level |")
 	fmt.Fprintln(w, "|---|---|---|---|")
 	for _, p := range projectNames(r) {
@@ -60,9 +63,10 @@ func Matrix(w io.Writer, r *audit.Results, command string) {
 	}
 	fmt.Fprintln(w)
 
+	// Like each project's "To look at" list, this leaves out what passed.
 	var fleetLevel []audit.Finding
 	for _, f := range r.Findings {
-		if f.Project == "" {
+		if f.Project == "" && f.Status != audit.Pass {
 			fleetLevel = append(fleetLevel, f)
 		}
 	}
@@ -85,7 +89,7 @@ func Matrix(w io.Writer, r *audit.Results, command string) {
 			if f.Project != p {
 				continue
 			}
-			if f.Status == audit.Fail || f.Status == audit.Warn || f.Status == audit.Declined || f.Status == audit.NotChecked {
+			if f.Status != audit.Pass {
 				attention = append(attention, f)
 			}
 			if f.Service == "" || f.Subject != "" {
@@ -103,26 +107,19 @@ func Matrix(w io.Writer, r *audit.Results, command string) {
 			rows[f.ID][f.Service] = f.Status
 		}
 		sort.Strings(svcs)
-		order := map[string]int{}
-		for i, it := range audit.Items() {
-			order[it.ID] = i
-		}
-		sort.SliceStable(ids, func(i, j int) bool { return order[ids[i]] < order[ids[j]] })
+		sort.SliceStable(ids, func(i, j int) bool { return audit.ItemIndex(ids[i]) < audit.ItemIndex(ids[j]) })
 
 		s := r.Projects[p]
 		fmt.Fprintf(w, "## %s\n\nRequired %s, recommended %s, next level %s.\n\n", p, s.Required, s.Recommended, s.Next)
 		if len(svcs) > 0 {
 			fmt.Fprintf(w, "| Item | %s |\n|---|%s\n", strings.Join(svcs, " | "), strings.Repeat("---|", len(svcs)))
-			titles := map[string]string{}
-			for _, it := range audit.Items() {
-				titles[it.ID] = it.Title
-			}
 			for _, id := range ids {
 				var cells []string
 				for _, sv := range svcs {
 					cells = append(cells, cell(rows[id][sv]))
 				}
-				fmt.Fprintf(w, "| %s %s | %s |\n", id, titles[id], strings.Join(cells, " | "))
+				it, _ := audit.ItemFor(id)
+				fmt.Fprintf(w, "| %s %s | %s |\n", id, it.Title, strings.Join(cells, " | "))
 			}
 			fmt.Fprintln(w)
 		}
@@ -145,6 +142,41 @@ func Matrix(w io.Writer, r *audit.Results, command string) {
 		fmt.Fprintln(w)
 	}
 	fmt.Fprintln(w, "Legend: ✓ pass, ✗ fail, ⚠ warning, declined = declined in writing, ? = not checked, blank = doesn't apply.")
+}
+
+// workMatrix writes the status page's "Work to do" section: the jobs left,
+// cases first because they're the ones that can be urgent.
+func workMatrix(w io.Writer, work Work) {
+	fmt.Fprintf(w, "## Work to do\n\n%s\n\n", work.Line())
+	if len(work.Cases) > 0 {
+		fmt.Fprintf(w, "### Cases (%d): each needs a look\n\n", len(work.Cases))
+		for _, f := range work.Cases {
+			fmt.Fprintf(w, "- %s **%s** %s (%s): %s\n", cell(f.Status), f.ID, f.Target(), f.Level, f.Reason)
+		}
+		fmt.Fprintln(w)
+	}
+	if len(work.Settings) > 0 {
+		fmt.Fprintf(w, "### Settings (%d): one change, many places\n\n", len(work.Settings))
+		fmt.Fprintln(w, "| Item | Level | Places |")
+		fmt.Fprintln(w, "|---|---|---|")
+		for _, g := range work.Settings {
+			fmt.Fprintf(w, "| %s %s | %s | %d |\n", g.ID, g.Title, g.Level, len(g.Targets))
+		}
+		fmt.Fprintln(w)
+	}
+	if len(work.Repos) > 0 {
+		fmt.Fprintf(w, "### Repo changes (%d): one pull request per project\n\n", len(work.Repos))
+		fmt.Fprintln(w, "| Project | Required | Recommended | Items |")
+		fmt.Fprintln(w, "|---|---|---|---|")
+		for _, j := range work.Repos {
+			name := j.Name()
+			if j.Project != "" {
+				name = fmt.Sprintf("[%s](#%s)", j.Project, anchor(j.Project))
+			}
+			fmt.Fprintf(w, "| %s | %d | %d | %s |\n", name, j.Required, j.Recommended, strings.Join(j.IDs, ", "))
+		}
+		fmt.Fprintln(w)
+	}
 }
 
 func anchor(s string) string {

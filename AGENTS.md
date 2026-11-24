@@ -2,7 +2,7 @@
 
 This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments, scores them against the standard, saves the results over time, and writes text, JSON, Markdown and HTML reports. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
 
-**Status:** v0.12, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
+**Status:** v0.13, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Layout
 
@@ -34,7 +34,7 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
   - `supabase.go`: the Supabase checks and X-4, filed under the Railway project that uses each database;
   - `audit.go`: findings, scores, declines, fleet values and recorded drills.
 - `internal/history/`: results files (`--save`, compact JSON), timelines and `Compare`. A run is skipped when its findings match the latest saved run and that run is under a day old.
-- `internal/report/`: text, Markdown matrix, and the HTML report (`report.html.tmpl`, embedded). `capacity.go` builds the HTML's Capacity section from this run's measurements and the previous saved run's; it's hints only, never pass or fail.
+- `internal/report/`: text, Markdown matrix, and the HTML report (`report.html.tmpl`, embedded). `work.go` counts what a run leaves to do as jobs (`WorkOf`), which every report leads with. `capacity.go` builds the HTML's Capacity section from this run's measurements and the previous saved run's; it's hints only, never pass or fail.
 - `internal/guard/`: guard tests that keep the code, the standard and the docs in step.
 - `docs/adopting.md`: the steps a project's agent follows. `docs/recipes.md`: snippets per item.
 
@@ -46,7 +46,8 @@ This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorec
   - Variables are read by name only. Commit messages never reach the snapshot.
   - Never run a provider command that writes. For example, `supabase db advisors --linked` creates a login role, so it's out.
 - **Least access.** Use the provider's CLI login or a read-only token. Never read a CLI's token files.
-- **The checklist and the code agree.** Every item in `internal/audit/items.go` has a STANDARD.md §13 row at the same level and with the same "checked by", and item text (`**ID Title.**`). The guard tests fail otherwise. Write the item in STANDARD.md first.
+- **The checklist and the code agree.** Every item in `internal/audit/items.go` has a STANDARD.md §13 row at the same level, with the same "checked by" and "fixed by", and item text (`**ID Title.**`). The guard tests fail otherwise. Write the item in STANDARD.md first.
+- **Every item has one kind of work** (`Item.Work`: repo, setting, case or drill), matching the checklist's "Fixed by" column. Drill items are exactly the ones checked by `recorded`. The kind is never saved: reports look it up with `audit.ItemFor`, so every saved run is counted with today's kinds.
 - **Every check has table tests:** pass, fail, declined and "not checked".
 - **Results stay comparable.**
   - A finding's `Value` never holds anything time-relative, because `--save` compares values.
