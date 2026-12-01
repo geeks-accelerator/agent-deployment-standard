@@ -23,10 +23,10 @@ func results() *audit.Results {
 			{ID: "RW-V2", Level: audit.Required, Project: "alpha", Service: "db", Subject: "/data", Status: audit.Declined, Reason: "declined: scratch data"},
 			// A second project, a setting on two zones, and three cases, one with an ID no checklist has.
 			{ID: "RW-B3", Level: audit.Required, Title: "RW-B3 title", Project: "beta", Service: "web", Status: audit.Fail, Reason: "because"},
-			{ID: "CF-D1", Level: audit.Recommended, Title: "CF-D1 title", Project: "beta", Subject: "zone beta.example", Status: audit.Fail, Reason: "because"},
+			{ID: "CF-S3", Level: audit.Recommended, Title: "CF-S3 title", Project: "beta", Subject: "zone beta.example", Status: audit.Fail, Reason: "because"},
 			{ID: "CF-S2", Level: audit.Required, Title: "CF-S2 title", Project: "alpha", Subject: "zone alpha.example", Status: audit.Fail, Reason: "because"},
 			{ID: "CF-S2", Level: audit.Required, Title: "CF-S2 title", Project: "beta", Subject: "zone beta.example", Status: audit.Fail, Reason: "because"},
-			{ID: "RW-L5", Level: audit.Recommended, Title: "RW-L5 title", Project: "beta", Service: "web", Status: audit.Warn, Reason: "because"},
+			{ID: "RW-L6", Level: audit.Recommended, Title: "RW-L6 title", Project: "beta", Service: "web", Status: audit.Warn, Reason: "because"},
 			{ID: "RW-L2", Level: audit.Required, Title: "RW-L2 title", Project: "beta", Service: "web", Status: audit.Fail, Reason: "waiting"},
 			{ID: "ZZ-1", Level: audit.Required, Title: "ZZ-1 title", Subject: "zone gone.example", Status: audit.Warn, Reason: "an item this version doesn't have"},
 		}}
@@ -45,11 +45,11 @@ func TestWorkOf(t *testing.T) {
 		t.Errorf("repo jobs = %+v; want one per project, most required failures first, IDs in checklist order", w.Repos)
 	}
 	// One setting on two zones is one job; required comes before recommended.
-	if len(w.Settings) != 2 || w.Settings[0].ID != "CF-S2" || len(w.Settings[0].Targets) != 2 || w.Settings[1].ID != "CF-D1" {
+	if len(w.Settings) != 2 || w.Settings[0].ID != "CF-S2" || len(w.Settings[0].Targets) != 2 || w.Settings[1].ID != "CF-S3" {
 		t.Errorf("settings = %+v; want one per item, required first", w.Settings)
 	}
 	// Every case is its own job: the required failure first, and an ID the checklist doesn't have counts as a case.
-	if len(w.Cases) != 3 || w.Cases[0].ID != "RW-L2" || w.Cases[1].ID != "ZZ-1" || w.Cases[2].ID != "RW-L5" {
+	if len(w.Cases) != 3 || w.Cases[0].ID != "RW-L2" || w.Cases[1].ID != "ZZ-1" || w.Cases[2].ID != "RW-L6" {
 		t.Errorf("cases = %+v; want the required failure first, then the unknown item, then the warning", w.Cases)
 	}
 	// The declined volume and the passing check aren't work; the drill is next level.
@@ -88,7 +88,7 @@ func TestText(t *testing.T) {
 	Text(&b, results(), false)
 	out := b.String()
 	for _, want := range []string{"Required (7)", "Recommended (3)", "Declined in writing (1)", "Work: 7 jobs: 3 cases, 2 settings, 2 repo changes.",
-		"Cases:         RW-L2 beta/web, ZZ-1 zone gone.example, RW-L5 beta/web", "Settings:      CF-S2 ×2, CF-D1 ×1",
+		"Cases:         RW-L2 beta/web, ZZ-1 zone gone.example, RW-L6 beta/web", "Settings:      CF-S2 ×2, CF-S3 ×1",
 		"Repo changes:  alpha (3 required, 1 recommended), beta (1 required, 0 recommended)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("text lacks %q:\n%s", want, out)

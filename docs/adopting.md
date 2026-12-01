@@ -7,7 +7,7 @@ To switch a project over, give its coding agent one line:
 Everything below is for that agent.
 
 1. **Score the project.** Run `deployment-audit --project [railway-project] --repo .` from the repo. It's read-only. Exit code 1 means a required item failed.
-   - With no Railway login on this machine, set `RAILWAY_API_TOKEN` to a read-only account or workspace token.
+   - With no Railway login on this machine, set `RAILWAY_API_TOKEN` to an account or workspace token. Railway has no read-only token, so the token can do anything its owner can; the scorecard only ever sends queries, and guard tests fail on any write.
 
 2. **Add the pointer stub (one commit).**
    - Put the stub from [STANDARD.md §11](../STANDARD.md#11-adopting-the-standard-in-a-repo) in `CLAUDE.md` or `AGENTS.md`, linked at the latest release tag, not `main`.
@@ -31,7 +31,7 @@ Everything below is for that agent.
 
 ## Lessons from the fleet the standard came from
 
-- **Railway reads `railway.json` and `railway.toml` only until 2026-12-01,** a hard cutoff.
+- **Railway reads `railway.json` and `railway.toml` only until 2027-01-01,** a hard cutoff.
   - Migrate with `railway config migrate --show`, then `--apply`.
   - Check the generated file against what the latest deployment actually ran (`deployment-audit --snapshot`). The tool has generated the wrong builder and health check.
   - Then plan, `cutover` (reversible with `undo`), and plan again showing "up to date".

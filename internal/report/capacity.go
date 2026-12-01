@@ -136,6 +136,12 @@ func CapacityOf(cur, prev *audit.Results) Capacity {
 			d := DatabaseRow{Target: t,
 				Memory:      fmt.Sprintf("%.0f%% used, swap %.0f%%", m["memory_used_pct"], m["swap_used_pct"]),
 				Connections: fmt.Sprintf("%.0f of %.0f", m["connections"], m["max_connections"])}
+			if has("memory_commit_pct") {
+				d.Memory += fmt.Sprintf(", %.0f%% of commit limit", m["memory_commit_pct"])
+			}
+			if has("swap_in_per_sec") {
+				d.Memory += fmt.Sprintf(", %.1f swap-ins/s", m["swap_in_per_sec"])
+			}
 			if hit, read := m["blocks_hit_total"], m["blocks_read_total"]; hit+read > 0 {
 				pct := 100 * hit / (hit + read)
 				d.CacheHit = fmt.Sprintf("%.2f%%", pct)
@@ -158,6 +164,9 @@ func CapacityOf(cur, prev *audit.Results) Capacity {
 					default:
 						parts = append(parts, fmt.Sprintf("%.0f %s", m[k.name]-v, k.label))
 					}
+				}
+				if v, ok := was("swap_in_pages_total"); ok && has("swap_in_pages_total") && m["swap_in_pages_total"] >= v {
+					parts = append(parts, fmt.Sprintf("%.0f pages read back from swap", m["swap_in_pages_total"]-v))
 				}
 				if v, ok := was("temp_bytes_total"); ok && m["temp_bytes_total"] >= v {
 					parts = append(parts, fmt.Sprintf("%.0f MB spilled to temp files", (m["temp_bytes_total"]-v)/(1<<20)))

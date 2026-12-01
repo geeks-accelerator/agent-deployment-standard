@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.15.0 (2026-11-30)
+
+The cutoff date is corrected, and three checks change. **Can newly fail:** nothing required. SB-P2 (recommended) now warns on swap activity, pages read back from swap, instead of swap in use. RW-L5 is gone, and CF-D1 is next level, so it never fails. The standard is 0.11.
+
+- **The config cutoff is 2027-01-01.** Railway's docs now say `railway.json` and `railway.toml` "stop being read on 2027-01-01 (hard cutoff)". The scorecard said 2026-12-01, the date Railway's 2026-08-20 changelog announced, and from that day would have said Railway's docs say it stopped. RW-C1 and RW-C2, STANDARD.md, the adoption guide and the README name the new date, and the sources are re-read.
+- **RW-L5 is removed.** A service that hasn't been deployed in 180 days is often a finished static site, not a forgotten one, and the check flagged those as work. The `staleDays` fleet value goes with it; a values file that still sets it is refused, so remove it.
+- **CF-D1 (DNSSEC) is next level.** It matters most for domains that handle sign-ins, payments or email. Most resolvers don't check it, and a stale DS record at the registrar takes a domain offline for those that do.
+- **SB-P2 judges swap activity, not swap in use.** The provider scrapes each database's metrics a second time, a minute after the first, and SB-P2 warns at 50 or more pages a second read back from swap. Without a second reading, SB-P2 is "not checked", never a pass.
+  - **Why swap activity:** on one real fleet of 15 databases, swap in use warned on a database that wasn't short of memory and missed the one that was.
+    - In two readings, the starved database read 230 and 126 pages a second back from swap. No other read more than 15, and most read none.
+    - Memory commitment, also tried, warned on 9 databases at 90% and 5 at 100%. Linux doesn't enforce the commit limit there, so small instances run past it without harm.
+  - **Fleet value:** `swapWarnPercent` is replaced by `swapInWarnPerSecond` (default 50).
+  - **Cost:** about one more Supabase request per database. Supabase now reads alongside GitHub and Cloudflare, so the minute's wait mostly overlaps them.
+  - **Measurements** add `swap_in_per_sec`, `memory_commit_pct` and `swap_in_pages_total`. The HTML Capacity section shows commitment and the swap-in rate, and the pages read back from swap between two saved runs.
+- **RW-L2's fix** says to author commits as the GitHub account linked to a workspace member, before adding bot accounts to the workspace. Its fix no longer says later pushes are skipped: they wait.
+- **The adoption guide** no longer calls a Railway account or workspace token read-only. Railway has no read-only token.
+
 ## 0.14.0 (2026-11-24)
 
 Results you can trust. Nothing can newly fail. Some passes become "not checked", because the read behind them failed or was incomplete. The standard stays 0.10, with its Railway sources re-read.

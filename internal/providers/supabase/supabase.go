@@ -62,31 +62,48 @@ type Project struct {
 	Compute       *string  `json:"compute,omitempty"`       // the compute add-on, such as "ci_micro"; "" when none is selected
 	DatabaseBytes *float64 `json:"databaseBytes,omitempty"` // the postgres database's size, from the metrics scrape
 	Metrics       *Metrics `json:"metrics,omitempty"`       // from the metrics scrape
+
+	scrapedAt time.Time // when the first metrics scrape came back
 }
 
 // Metrics are the primary database's readings at the time of the scrape.
 // The *Total fields count up from the last stats reset, so only the change
 // between two runs says what happened in between.
 type Metrics struct {
-	MemTotalBytes      float64  `json:"memTotalBytes"`
-	MemAvailableBytes  float64  `json:"memAvailableBytes"`
-	SwapTotalBytes     float64  `json:"swapTotalBytes"`
-	SwapFreeBytes      float64  `json:"swapFreeBytes"`
-	Backends           float64  `json:"backends"`
-	MaxConnections     float64  `json:"maxConnections"`
-	SlotLagBytes       *float64 `json:"slotLagBytes,omitempty"` // nil: no replication slots
+	MemTotalBytes     float64  `json:"memTotalBytes"`
+	MemAvailableBytes float64  `json:"memAvailableBytes"`
+	SwapTotalBytes    float64  `json:"swapTotalBytes"`
+	SwapFreeBytes     float64  `json:"swapFreeBytes"`
+	Backends          float64  `json:"backends"`
+	MaxConnections    float64  `json:"maxConnections"`
+	SlotLagBytes      *float64 `json:"slotLagBytes,omitempty"` // nil: no replication slots
+	// Memory the kernel has promised to processes, and the most it will
+	// promise. nil when the scrape didn't carry the series.
+	CommittedBytes     *float64 `json:"committedBytes,omitempty"`
+	CommitLimitBytes   *float64 `json:"commitLimitBytes,omitempty"`
 	LongestXactSeconds float64  `json:"longestXactSeconds"`
 	WALSizeMB          float64  `json:"walSizeMB"`
 
-	DeadlocksTotal        float64 `json:"deadlocksTotal"`
-	RollbacksTotal        float64 `json:"rollbacksTotal"`
-	CommitsTotal          float64 `json:"commitsTotal"`
-	BlocksHitTotal        float64 `json:"blocksHitTotal"`
-	BlocksReadTotal       float64 `json:"blocksReadTotal"`
-	TempBytesTotal        float64 `json:"tempBytesTotal"`
-	StatementsTotal       float64 `json:"statementsTotal"`
-	StatementSecondsTotal float64 `json:"statementSecondsTotal"`
+	DeadlocksTotal        float64  `json:"deadlocksTotal"`
+	RollbacksTotal        float64  `json:"rollbacksTotal"`
+	CommitsTotal          float64  `json:"commitsTotal"`
+	BlocksHitTotal        float64  `json:"blocksHitTotal"`
+	BlocksReadTotal       float64  `json:"blocksReadTotal"`
+	TempBytesTotal        float64  `json:"tempBytesTotal"`
+	StatementsTotal       float64  `json:"statementsTotal"`
+	StatementSecondsTotal float64  `json:"statementSecondsTotal"`
+	SwapInPagesTotal      *float64 `json:"swapInPagesTotal,omitempty"` // pages read back from swap since boot; nil when unread
+	// Pages read back from swap per second, from a second scrape taken
+	// SwapWindow after the first, and the seconds between the two. nil when
+	// the second scrape failed or the counter went back (a restart).
+	SwapInPerSecond     *float64 `json:"swapInPerSecond,omitempty"`
+	SwapInWindowSeconds float64  `json:"swapInWindowSeconds,omitempty"`
 }
+
+// SwapWindow is the time between the two metrics scrapes that measure swap
+// activity. The counter only says what happened between two readings, and a
+// minute is long enough to see a sustained rate. Tests shorten it.
+var SwapWindow = time.Minute
 
 // Disk is the database disk's use, and how far autoscale may grow it.
 type Disk struct {
@@ -339,6 +356,28 @@ func Collect(ctx context.Context, src Source, concurrency int) (*Fleet, []railwa
 		}(&f.Projects[i])
 	}
 	wg.Wait()
+	// The second scrape for swap activity. Each waits for its own first
+	// scrape's window before taking a slot, so the waits overlap.
+	for i := range f.Projects {
+		p := &f.Projects[i]
+		if p.Metrics == nil || p.Metrics.SwapInPagesTotal == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(p *Project) {
+			defer wg.Done()
+			wait, cancel := context.WithDeadline(ctx, p.scrapedAt.Add(SwapWindow))
+			<-wait.Done()
+			cancel()
+			if ctx.Err() != nil {
+				return
+			}
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			readSwapRate(ctx, src, p, add)
+		}(p)
+	}
+	wg.Wait()
 	sort.Slice(f.Projects, func(i, j int) bool { return f.Projects[i].Name < f.Projects[j].Name })
 	sort.SliceStable(problems, func(i, j int) bool { return problems[i].Scope < problems[j].Scope })
 	if src.Name() == "cli" {
@@ -500,7 +539,30 @@ func readInfra(ctx context.Context, src Source, p *Project, add func(string, str
 		}
 	}
 	if b := get("metrics"); b != nil {
+		p.scrapedAt = time.Now()
 		readMetrics(b, p)
+	}
+}
+
+// readSwapRate scrapes the metrics a second time and turns the change in
+// pages read back from swap into a rate.
+func readSwapRate(ctx context.Context, src Source, p *Project, add func(string, string)) {
+	st, body, err := src.Get(ctx, Request{Kind: "metrics", Ref: p.Ref})
+	at := time.Now()
+	if err != nil || st != 200 {
+		add("supabase "+p.Name, fmt.Sprintf("metrics not read a second time, so swap activity isn't measured (HTTP %d) %v", st, err))
+		return
+	}
+	for _, s := range parseMetrics(body, "node_vmstat_pswpin") {
+		if id, ok := s.Labels["supabase_identifier"]; ok && id != p.Ref {
+			continue
+		}
+		d, secs := s.Value-*p.Metrics.SwapInPagesTotal, at.Sub(p.scrapedAt).Seconds()
+		if d >= 0 && secs > 0 {
+			r := d / secs
+			p.Metrics.SwapInPerSecond, p.Metrics.SwapInWindowSeconds = &r, math.Round(secs)
+		}
+		return
 	}
 }
 
@@ -524,10 +586,21 @@ var metricFields = map[string]func(*Metrics) *float64{
 	"pg_stat_statements_total_time_seconds": func(m *Metrics) *float64 { return &m.StatementSecondsTotal },
 }
 
+// optionalMetrics maps each kept series that may be missing to where it
+// goes; a series the scrape didn't carry stays nil, never zero.
+var optionalMetrics = map[string]func(*Metrics) **float64{
+	"node_memory_Committed_AS_bytes": func(m *Metrics) **float64 { return &m.CommittedBytes },
+	"node_memory_CommitLimit_bytes":  func(m *Metrics) **float64 { return &m.CommitLimitBytes },
+	"node_vmstat_pswpin":             func(m *Metrics) **float64 { return &m.SwapInPagesTotal },
+}
+
 // readMetrics keeps the series the standard uses, from the project's own
 // database (a read replica reports under another identifier).
 func readMetrics(b []byte, p *Project) {
 	names := []string{"pg_database_size_bytes", "replication_slots_max_lag_bytes"}
+	for n := range optionalMetrics {
+		names = append(names, n)
+	}
 	for n := range metricFields {
 		names = append(names, n)
 	}
@@ -550,7 +623,12 @@ func readMetrics(b []byte, p *Project) {
 			}
 			seen = true
 		default:
-			*metricFields[s.Name](m) = s.Value
+			if f, ok := optionalMetrics[s.Name]; ok {
+				v := s.Value
+				*f(m) = &v
+			} else {
+				*metricFields[s.Name](m) = s.Value
+			}
 			seen = true
 		}
 	}

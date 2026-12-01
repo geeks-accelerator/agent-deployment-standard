@@ -235,6 +235,31 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 		return nil, fail(stderr, "railway: %v", err)
 	}
 	snap := snapshot.Build(fleet, scanned, problems, now())
+	// Supabase reads beside GitHub and Cloudflare: its swap measurement
+	// waits a minute between two scrapes, and the other reads fill it.
+	supabaseDone := func() {}
+	if strings.Contains(","+r.providers+",", ",supabase,") {
+		var src supabase.Source = &supabase.CLI{}
+		var sbProblems []railway.Problem
+		tok, err := supabase.Token(r.sbToken)
+		if err != nil {
+			sbProblems = append(sbProblems, railway.Problem{Provider: "supabase", Scope: "supabase", Message: "token not used: " + err.Error()})
+		} else if tok != "" {
+			src = &supabase.API{Token: tok}
+		}
+		done := make(chan struct{})
+		var sb *supabase.Fleet
+		var read []railway.Problem
+		go func() {
+			defer close(done)
+			sb, read = collectSupabase(ctx, countSupabase{src, &sent.supabase}, 4)
+		}()
+		supabaseDone = func() {
+			<-done
+			snap.Supabase = sb
+			snap.Problems = append(append(snap.Problems, sbProblems...), read...)
+		}
+	}
 	if strings.Contains(","+r.providers+",", ",github,") {
 		var explicit []string
 		for _, p := range r.repos {
@@ -280,18 +305,7 @@ func (r *readFlags) read(stderr io.Writer) (*snapshot.Snapshot, int) {
 		snap.Cloudflare = cf
 		snap.Problems = append(snap.Problems, cfProblems...)
 	}
-	if strings.Contains(","+r.providers+",", ",supabase,") {
-		var src supabase.Source = &supabase.CLI{}
-		tok, err := supabase.Token(r.sbToken)
-		if err != nil {
-			snap.Problems = append(snap.Problems, railway.Problem{Provider: "supabase", Scope: "supabase", Message: "token not used: " + err.Error()})
-		} else if tok != "" {
-			src = &supabase.API{Token: tok}
-		}
-		sb, sbProblems := collectSupabase(ctx, countSupabase{src, &sent.supabase}, 4)
-		snap.Supabase = sb
-		snap.Problems = append(snap.Problems, sbProblems...)
-	}
+	supabaseDone()
 	snap.Requests = sent.snapshot()
 	if line := requestLine(snap.Requests); line != "" {
 		fmt.Fprintln(stderr, line)

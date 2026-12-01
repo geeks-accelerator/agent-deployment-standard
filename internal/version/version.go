@@ -6,4 +6,4 @@ package version
 // or a stricter one, is a major version: adopters pin a major version, and a
 // new failure shouldn't reach them unannounced. Before 1.0 it is a minor
 // version, and the CHANGELOG entry says what can newly fail.
-const Version = "0.14.0"
+const Version = "0.15.0"

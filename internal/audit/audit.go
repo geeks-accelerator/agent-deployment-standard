@@ -24,7 +24,7 @@ import (
 const SchemaVersion = 2
 
 // StandardVersion is the STANDARD.md version these checks implement.
-const StandardVersion = "0.10"
+const StandardVersion = "0.11"
 
 // Level is how much an item matters.
 type Level string
@@ -282,7 +282,6 @@ type Values struct {
 	DrainingMin            int               `json:"drainingMin"`
 	RestartRetriesMin      int               `json:"restartRetriesMin"`
 	AllowedBranches        []string          `json:"allowedBranches"`
-	StaleDays              int               `json:"staleDays"`
 	ApprovalGraceMinutes   int               `json:"approvalGraceMinutes"`
 	StuckMinutes           int               `json:"stuckMinutes"`
 	DrillDays              int               `json:"drillDays"`
@@ -293,7 +292,7 @@ type Values struct {
 	CrashLoopCount         int               `json:"crashLoopCount"`          // this many crashed deployments in 7 days fail RW-L7
 	ErrorRatePercent       float64           `json:"errorRatePercent"`        // a 5xx share of sampled requests this high warns
 	MemoryWarnPercent      int               `json:"memoryWarnPercent"`       // a memory peak this close to the limit warns
-	SwapWarnPercent        int               `json:"swapWarnPercent"`         // a Supabase database using this much swap warns
+	SwapInWarnPerSecond    int               `json:"swapInWarnPerSecond"`     // a Supabase database reading this many pages a second back from swap, over a minute, warns
 	ConnectionWarnPercent  int               `json:"connectionWarnPercent"`   // this share of max connections in use warns
 	SlotLagWarnMB          int               `json:"slotLagWarnMB"`           // a replication slot holding this much WAL warns
 	LongTransactionMinutes int               `json:"longTransactionMinutes"`  // a transaction open this long warns
@@ -316,10 +315,10 @@ type CentralDecline struct {
 func DefaultValues() Values {
 	return Values{
 		HealthTimeoutMin: 10, HealthTimeoutMax: 120, DrainingMin: 30, RestartRetriesMin: 10,
-		AllowedBranches: []string{"main", "master"}, StaleDays: 180, ApprovalGraceMinutes: 60,
+		AllowedBranches: []string{"main", "master"}, ApprovalGraceMinutes: 60,
 		StuckMinutes: 30, DrillDays: 365, AlertCriticalDays: 7, AlertHighDays: 30,
 		DiskWarnPercent: 80, DiskFailPercent: 90, CrashLoopCount: 3, ErrorRatePercent: 1, MemoryWarnPercent: 80,
-		SwapWarnPercent: 70, ConnectionWarnPercent: 80, SlotLagWarnMB: 1024, LongTransactionMinutes: 60,
+		SwapInWarnPerSecond: 50, ConnectionWarnPercent: 80, SlotLagWarnMB: 1024, LongTransactionMinutes: 60,
 	}
 }
 

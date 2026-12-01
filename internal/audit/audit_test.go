@@ -116,7 +116,6 @@ func TestRules(t *testing.T) {
 		{"waiting for approval", func(s *railway.ServiceInstance) { s.LatestDeployment.Status = "NEEDS_APPROVAL" }, "RW-L2", Fail},
 		{"stuck building", func(s *railway.ServiceInstance) { s.LatestDeployment.Status = "BUILDING" }, "RW-L3", Fail},
 		{"nothing serving", func(s *railway.ServiceInstance) { s.ActiveDeployments = 0 }, "RW-L4", Fail},
-		{"stale", func(s *railway.ServiceInstance) { s.LatestDeployment.CreatedAt = at.Add(-400 * 24 * time.Hour) }, "RW-L5", Fail},
 		{"no deployment", func(s *railway.ServiceInstance) { s.LatestDeployment = nil }, "RW-L1", NotChecked},
 		{"secret in client build", func(s *railway.ServiceInstance) {
 			s.VariableNames = append(s.VariableNames, "NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY")
@@ -641,10 +640,10 @@ func TestConfigCutoffTense(t *testing.T) {
 		}
 		return f.Reason
 	}
-	if got := reason(ConfigCutoff.Add(-time.Second)); !strings.Contains(got, "Railway stops reading it on 2026-12-01") {
+	if got := reason(ConfigCutoff.Add(-time.Second)); !strings.Contains(got, "Railway stops reading it on 2027-01-01") {
 		t.Errorf("the day before: %q", got)
 	}
-	if got := reason(ConfigCutoff); !strings.Contains(got, "Railway's docs say it stopped reading it on 2026-12-01") {
+	if got := reason(ConfigCutoff); !strings.Contains(got, "Railway's docs say it stopped reading it on 2027-01-01") {
 		t.Errorf("on the day: %q", got)
 	}
 }

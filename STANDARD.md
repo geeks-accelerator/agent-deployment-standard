@@ -2,8 +2,8 @@
 
 **What it is:** a common standard for how coding agents set up and run deployments on Railway, GitHub, Cloudflare and Supabase. It's built from one fleet's measured configuration and failures, checked against the providers' own documentation (§14), and scored by `deployment-audit`.
 **Scorecard:** `deployment-audit` (see the [README](README.md))
-**Version:** 0.10 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
-**Last verified:** 2026-11-24
+**Version:** 0.11 (draft). Railway, GitHub, Cloudflare and Supabase are scored.
+**Last verified:** 2026-11-30
 
 > **Start here**
 > 1. Score your fleet: `deployment-audit --repos-under ~/projects`. It only reads.
@@ -41,7 +41,7 @@
 
 Measured on 2026-11-18 across one fleet of 28 Railway projects, 45 production services, 31 GitHub repos, 62 custom domains and 15 Supabase projects:
 
-- **Old config files were about to stop working.** Railway reads `railway.json` and `railway.toml` only until 2026-12-01, a hard cutoff, and 6 live services still read them (RW-C2).
+- **Old config files were about to stop working.** Railway reads `railway.json` and `railway.toml` only until 2027-01-01, a hard cutoff, and 6 live services still read them (RW-C2).
 - **Volumes without backups.** 8 of 9 Railway volumes had no backup schedule, including a database's (RW-V2).
 - **Every push built.** 27 of 37 repo-backed services had no watch patterns. They ran 1,455 builds in 30 days, docs-only pushes included. Where watch patterns were set, about 44% of pushes were skipped (RW-B3).
 - **CI ran on every push.** 3,112 workflow runs in 30 days, 1,800 of them from pushes. 17 push-triggered workflows had no path filter, and 24 had no `cancel-in-progress`. Agents that push after every change multiply both (GH-C1, GH-C2).
@@ -101,7 +101,7 @@ The scorecard sorts every service into a kind:
 - Keep the service's settings in `.railway/railway.ts` (or `.py` or `.go`, matching the repo's main language), and apply them with `railway config plan`, then `railway config apply`.
 - **Done when** the repo has a Railway IaC file.
 
-**RW-C2 Railway reads no `railway.json` or `railway.toml`.** Required, every service. *Why: Railway reads those files only until 2026-12-01, a hard cutoff. Its docs don't say what a service does afterwards, so treat any setting that lives only there as one that stops applying.*
+**RW-C2 Railway reads no `railway.json` or `railway.toml`.** Required, every service. *Why: Railway reads those files only until 2027-01-01, a hard cutoff. Its docs don't say what a service does afterwards, so treat any setting that lives only there as one that stops applying.*
 - Move with `railway config migrate --show` (a dry run), then `--apply`.
 - **Check the generated file against what the latest deployment actually ran.** That's the deployment's manifest, which `deployment-audit --snapshot` shows. The migration tool has generated the wrong builder and health check, and has missed a file Railway read by convention.
 - Run `railway config plan` and expect no unintended change. Stop if it would destroy or replace a service, volume, domain, database or network.
@@ -241,13 +241,12 @@ The scorecard sorts every service into a kind:
 **RW-L1 The latest deployment didn't fail.** Required, every service. *Why: a failed deploy leaves the previous build serving, so the fix never shipped and nothing says so.*
 
 **RW-L2 No deployment waits for approval longer than an hour.** Required, every service. *Why: a deploy waiting for approval blocks every later push for that service, docs-only pushes included.*
-- Railway holds a push whose commit author isn't a member of the workspace (`EXTERNAL_CONTRIBUTOR`). Add that GitHub user to the workspace, or have members author the commits. The scorecard names the reason and the author.
+- Railway holds a push whose commit author isn't a member of the workspace (`EXTERNAL_CONTRIBUTOR`). The scorecard names the reason and the author.
+- Have agents author commits as the GitHub account linked to a workspace member's Railway login. Adding a bot's GitHub account to the workspace also works, but each one is another Railway account to manage.
 
 **RW-L3 Nothing is stuck building or deploying longer than 30 minutes.** Recommended, every service.
 
 **RW-L4 Web services have an active deployment.** Required, web services. *Why: a domain with nothing behind it is an outage.*
-
-**RW-L5 Deployed within 180 days.** Recommended, every service. *Why: a service nobody has deployed in half a year is either finished or forgotten, and its base image has aged.*
 
 **RW-L6 No variable change waits for a deploy.** Recommended, every service. *Why: Railway captures variables per deployment, and a cron reuses its latest one. A removed variable and a fixed key went unused until the next deploy.*
 - After changing a variable, redeploy the service.
@@ -368,7 +367,7 @@ These items apply to the zones that serve Railway custom domains. With a read-on
 
 **CF-S3 HSTS is on.** Recommended. *Why: without it, a visitor's first request can be downgraded to HTTP.* Turn it on once every hostname in the zone serves HTTPS. A zone also passes when every domain sends the header from the origin.
 
-**CF-D1 DNSSEC is on.** Recommended. *Why: it stops forged DNS answers from sending visitors elsewhere.* Add the DS record at the registrar.
+**CF-D1 DNSSEC is on.** Next level. *Why: resolvers that check signatures reject forged DNS answers that would send visitors elsewhere.* It matters most for domains that handle sign-ins, payments or email. Most resolvers don't check, and a DS record left stale at the registrar takes the domain offline for those that do, so turn it on where that trade is worth it. Add the DS record at the registrar.
 
 **CF-K1 Cache rules never cache API paths, or every path.** Required. *Why: a cached API response or logged-in page is served to the next visitor.*
 - Limit cache rules to static paths, file extensions, or HTML for anonymous visitors, and exclude `/api`.
@@ -403,9 +402,16 @@ Never run `supabase db advisors --linked` from automation: it creates a login ro
 - It fails when the project is paused, unhealthy, or on Postgres older than 15.
 - A paused project that no Railway project uses only warns: delete it, or decline with why it's kept.
 
-SB-P2 to SB-P4 and SB-D4 read the project's metrics scrape. Its values are readings at the moment of the run, not averages, so they catch what's true now; Supabase's own reports show the history.
+SB-P2 to SB-P4 and SB-D4 read the project's metrics scrape. Its values are readings at the moment of the run, not averages, so they catch what's true now; Supabase's own reports show the history. SB-P2 alone compares two scrapes, a minute apart.
 
-**SB-P2 Memory fits the compute.** Recommended. *Why: Supabase says swap above 70% means the compute likely doesn't fit the workload, and a starved database slows every query, then may kill processes.* It warns at 70% swap used; the reason gives memory use too. Memory near full on its own is normal: Postgres caches.
+**SB-P2 Memory fits the compute.** Recommended. *Why: a database short of memory reads its own pages back from swap, from disk, on every query, so every query slows, and past that the out-of-memory killer ends a Postgres process.*
+- It warns when the database reads 50 or more pages a second back from swap, over the minute between two scrapes. A database that fits reads back almost none; small instances near their limit read back a few to about 15.
+- Memory in use, swap in use and memory commitment (`Committed_AS` against `CommitLimit`) are recorded, not judged.
+  - Postgres fills memory with cache, and swap can hold parked pages for weeks without harm.
+  - Linux doesn't enforce the commit limit on these instances, and small ones run past it without swapping.
+  - The Capacity section shows commitment, so a database drifting toward trouble shows before it warns.
+- One minute is a sample. A database that only swaps during a nightly job passes at other times, and a backup during the read can warn once; a warning that doesn't recur on the next run is noise.
+- Each connection adds to memory, so capping pool sizes is usually the first fix, before a larger compute size.
 
 **SB-P3 Connections have headroom.** Recommended. *Why: past the limit, new connections are refused, which a deploy or a traffic spike hits first.* It warns when 80% of the database's max connections are in use. Connecting through the pooler (X-5) is the usual fix.
 
@@ -424,7 +430,7 @@ SB-P2 to SB-P4 and SB-D4 read the project's metrics scrape. Its values are readi
 
 **SB-D4 No replication slot holds WAL.** Recommended, Supabase projects. *Why: a slot nobody reads keeps every change since it stopped, until the disk fills.* It warns when a slot is 1 GB behind. A project with no slots passes.
 
-Every run records each project's disk and database sizes as measurements, for growth over time, along with the scrape's readings (memory, swap, connections, WAL size, the longest transaction) and its running totals (commits, rollbacks, deadlocks, cache hits and reads, temporary bytes, statements and their time). The totals count from the last stats reset, so the change between two saved runs is what happened in between. SB-D1 to SB-D4 and SB-P2 to SB-P4 need a personal access token with the Disk Config, Read-only Mode, Add-ons and Logs permissions (Logs reads the metrics scrape, which gives the database size).
+Every run records each project's disk and database sizes as measurements, for growth over time, along with the scrape's readings (memory, swap, memory commitment, pages read back from swap per second, connections, WAL size, the longest transaction) and its running totals (commits, rollbacks, deadlocks, cache hits and reads, temporary bytes, statements and their time, pages read back from swap). The totals count from the last stats reset, so the change between two saved runs is what happened in between. SB-D1 to SB-D4 and SB-P2 to SB-P4 need a personal access token with the Disk Config, Read-only Mode, Add-ons and Logs permissions (Logs reads the metrics scrape, which gives the database size).
 
 **SB-C1 config.toml is validated in CI.** Required, repos with `supabase/config.toml`. Checked by test. *Why: a malformed section failed a deploy.* Run `supabase start` or a config check in the CI that already runs on schema changes, not on every push (GH-C1).
 
@@ -588,7 +594,6 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 | RW-L2 | No deployment waits for approval over an hour | R | every service | score | case |
 | RW-L3 | Nothing stuck building over 30 minutes | Rec | every service | score | case |
 | RW-L4 | Web services have an active deployment | R | web | score | case |
-| RW-L5 | Deployed within 180 days | Rec | every service | score | case |
 | RW-L6 | No variable change waits for a deploy | Rec | every service | score | case |
 | RW-L7 | No crash loops | R | every service | score | case |
 | RW-L8 | Crons keep running | R | cron services | score | case |
@@ -625,7 +630,7 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 | CF-S1 | SSL mode is Full | R | zones serving Railway domains | score | setting |
 | CF-S2 | HTTPS always, TLS 1.2 minimum | R | zones serving Railway domains | score | setting |
 | CF-S3 | HSTS is on | Rec | zones serving Railway domains | score | setting |
-| CF-D1 | DNSSEC is on | Rec | zones serving Railway domains | score | setting |
+| CF-D1 | DNSSEC is on | N | zones serving Railway domains | score | setting |
 | CF-K1 | Cache rules never cache API paths or every path | R | zones serving Railway domains | score | case |
 | CF-K2 | robots.txt changes are purged | Rec | zones serving Railway domains | review | case |
 | CF-E1 | Development Mode is off | Rec | zones serving Railway domains | score | setting |
@@ -660,8 +665,8 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 
 ## 14. Specs and sources
 
-- Railway, Config as Code: deprecation of `railway.json` and `railway.toml` with a 2026-12-01 hard cutoff. https://docs.railway.com/config-as-code (read 2026-11-24)
-- Railway, Infrastructure as Code and `railway config` (plan, apply, migrate, cutover). https://docs.railway.com/infrastructure-as-code (read 2026-11-24)
+- Railway, Config as Code: deprecation of `railway.json` and `railway.toml` with a 2027-01-01 hard cutoff. Railway's 2026-08-20 changelog had announced a date a month earlier; the docs now name the later one. https://docs.railway.com/config-as-code (read 2026-11-30)
+- Railway, Infrastructure as Code and `railway config` (plan, apply, migrate, cutover). https://docs.railway.com/infrastructure-as-code (read 2026-11-30)
 - Railway public GraphQL API: `ServiceInstance`, `Deployment.meta.serviceManifest`, `tcpProxies`, `volumeInstanceBackupScheduleList`, `Environment.variables` (names only), read through `railway api describe`. (read 2026-11-18)
 - Railway deployment records (`deployments` query): `meta.approvalReason` (`EXTERNAL_CONTRIBUTOR`), and SKIPPED deployments under leading-slash and `/**` watch patterns, read through `railway api`. (read 2026-11-19)
 - GitHub REST API: `vulnerability-alerts`, `automated-security-fixes`, `dependabot/alerts`, `secret-scanning/alerts` (`hide_secret=true`), `code-scanning/default-setup`, `rules/branches`, branch protection, `actions/permissions/workflow`, `compare`, and the org endpoints, read through `gh api` with GET only. (read 2026-11-19)
@@ -669,5 +674,6 @@ Level: **R** required, **Rec** recommended, **N** next level. Checked by: **scor
 - Cloudflare API v4: `zones`, `zones/{id}/settings`, `dnssec`, `dns_records`, `rulesets/phases/http_request_cache_settings/entrypoint`, GET only; Cloudflare's published IP ranges, https://www.cloudflare.com/ips/ (read 2026-11-19)
 - Railway `deploymentTriggers` (`checkSuites`, branch, repository), read through `railway api`. (read 2026-11-19)
 - Supabase Management API: `v1/projects`, `database/backups`, `ssl-enforcement`, `network-restrictions`, `advisors/security` and `advisors/performance` (the last two experimental), GET only. https://supabase.com/docs/reference/api (read 2026-11-19)
+- Supabase, Reports: the Memory commitment chart, `Committed_AS` against `CommitLimit`, as the leading sign of an out-of-memory kill; sustained swap activity, not swap held, as memory pressure (SB-P2). https://supabase.com/docs/guides/telemetry/reports (read 2026-11-30)
 - Supabase CLI: `projects list`, `backups list`, `ssl-enforcement get`, `network-restrictions get` with `-o json`; `db advisors --linked` creates a login role, so it's left out. (read 2026-11-19)
 - GitHub, plan features for private repositories (branch protection, rulesets, secret scanning, code scanning), read through the REST API's answers for free and Team orgs. (read 2026-11-18)

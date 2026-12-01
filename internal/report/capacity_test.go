@@ -33,7 +33,8 @@ func svc(mem, p95cpu, replicas float64) []audit.Measurement {
 func db(deadlocks, commits, hit, read float64) []audit.Measurement {
 	return meas("alpha", "", "supabase alpha-db", "max_connections", 60.0, "connections", 12.0, "memory_used_pct", 40.0, "swap_used_pct", 10.0,
 		"deadlocks_total", deadlocks, "rollbacks_total", 5.0, "commits_total", commits, "blocks_hit_total", hit, "blocks_read_total", read,
-		"temp_bytes_total", 0.0, "statements_total", 1000.0, "statement_seconds_total", 2.0)
+		"temp_bytes_total", 0.0, "statements_total", 1000.0, "statement_seconds_total", 2.0,
+		"memory_commit_pct", 95.0, "swap_in_pages_total", commits*10, "swap_in_per_sec", 230.0)
 }
 
 func TestCapacityHints(t *testing.T) {
@@ -53,6 +54,9 @@ func TestCapacityHints(t *testing.T) {
 		t.Errorf("storage: %+v (1 GB a week with 2.9 GB free is about 3 weeks)", s)
 	}
 	d := c.Databases[0]
+	if !strings.Contains(d.Memory, "95% of commit limit, 230.0 swap-ins/s") || !strings.Contains(d.Since, "3000 pages read back from swap") {
+		t.Errorf("memory %q, since %q; want the commitment and the swap-ins since the previous run", d.Memory, d.Since)
+	}
 	if !strings.Contains(d.Since, "3 deadlocks") || !strings.Contains(d.Since, "300 commits") || !strings.Contains(strings.Join(d.Hints, "|"), "deadlocks") {
 		t.Errorf("database since: %+v", d)
 	}

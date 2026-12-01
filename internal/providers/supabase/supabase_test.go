@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fake map[string]string // kind or kind/ref -> body; missing is a 404
@@ -203,6 +204,9 @@ max_connections_connection_count{supabase_identifier="` + ref + `"} 60
 pg_stat_database_num_backends{supabase_identifier="` + ref + `"} 6
 replication_slots_max_lag_bytes{supabase_identifier="` + ref + `"} NaN
 pg_stat_database_deadlocks_total{supabase_identifier="` + ref + `"} 2
+node_memory_Committed_AS_bytes{supabase_identifier="` + ref + `"} 5.1e+09
+node_memory_CommitLimit_bytes{supabase_identifier="` + ref + `"} 5.2e+09
+node_memory_CommitLimit_bytes{supabase_identifier="` + ref + `-rr-1"} 9e+09
 `)
 	p := Project{Ref: ref}
 	readMetrics(in, &p)
@@ -210,9 +214,86 @@ pg_stat_database_deadlocks_total{supabase_identifier="` + ref + `"} 2
 	if m == nil || m.MemTotalBytes != 9.7e8 || m.MaxConnections != 60 || m.Backends != 6 || m.DeadlocksTotal != 2 || m.SlotLagBytes != nil {
 		t.Errorf("metrics: %+v (the replica's memory must not win; NaN slot lag means no slots)", m)
 	}
+	if m.CommittedBytes == nil || *m.CommittedBytes != 5.1e9 || m.CommitLimitBytes == nil || *m.CommitLimitBytes != 5.2e9 {
+		t.Errorf("commitment: %v of %v; want the project's own, not the replica's", m.CommittedBytes, m.CommitLimitBytes)
+	}
+	if m.SwapInPagesTotal != nil {
+		t.Error("a series the scrape didn't carry stays nil, never zero")
+	}
 	q := Project{Ref: ref}
 	readMetrics([]byte("pg_up 1\n"), &q)
 	if q.Metrics != nil {
 		t.Error("a scrape without the kept series leaves Metrics nil")
+	}
+}
+
+// scrapes answers the metrics request with each body in turn.
+type scrapes struct {
+	fake
+	bodies []string
+	n      int
+}
+
+func (s *scrapes) Get(ctx context.Context, r Request) (int, []byte, error) {
+	if r.Kind != "metrics" {
+		return s.fake.Get(ctx, r)
+	}
+	if s.n >= len(s.bodies) {
+		return 500, nil, errors.New("no more scrapes")
+	}
+	s.n++
+	return 200, []byte(s.bodies[s.n-1]), nil
+}
+
+func TestSwapRate(t *testing.T) {
+	was := SwapWindow
+	SwapWindow = 50 * time.Millisecond
+	defer func() { SwapWindow = was }()
+	ref := "aaaaaaaaaaaaaaaaaaaa"
+	scrape := func(pages string) string {
+		return `node_memory_MemTotal_bytes{supabase_identifier="` + ref + `"} 4.3e+08
+node_vmstat_pswpin{supabase_identifier="` + ref + `"} ` + pages + `
+node_vmstat_pswpin{supabase_identifier="` + ref + `-rr-1"} 9e+09
+`
+	}
+	projects := fake{"projects": `[{"ref":"` + ref + `","name":"beta","status":"ACTIVE_HEALTHY"}]`}
+	for _, tc := range []struct {
+		name   string
+		bodies []string
+		want   bool // a rate is measured
+	}{
+		{"two scrapes give a rate", []string{scrape("1000"), scrape("1010")}, true},
+		{"the counter went back (a restart)", []string{scrape("1000"), scrape("10")}, false},
+		{"the second scrape failed", []string{scrape("1000")}, false},
+	} {
+		start := time.Now()
+		f, problems := Collect(context.Background(), &scrapes{fake: projects, bodies: tc.bodies}, 1)
+		m := f.Projects[0].Metrics
+		if m == nil || m.SwapInPagesTotal == nil || *m.SwapInPagesTotal != 1000 {
+			t.Fatalf("%s: first scrape: %+v", tc.name, m)
+		}
+		if (m.SwapInPerSecond != nil) != tc.want {
+			t.Errorf("%s: rate %v", tc.name, m.SwapInPerSecond)
+		}
+		if tc.want {
+			if time.Since(start) < SwapWindow {
+				t.Errorf("%s: the second scrape came before the window", tc.name)
+			}
+			if r := *m.SwapInPerSecond; r <= 0 || r > 10/SwapWindow.Seconds() {
+				t.Errorf("%s: %v pages a second; want 10 pages over at least the window, the replica's ignored", tc.name, r)
+			}
+		}
+		said := false
+		for _, p := range problems {
+			said = said || strings.Contains(p.Message, "a second time")
+		}
+		if failed := strings.Contains(tc.name, "failed"); said != failed {
+			t.Errorf("%s: problems %v", tc.name, problems)
+		}
+	}
+	// Without the counter there's nothing to compare, so no second scrape.
+	s := &scrapes{fake: projects, bodies: []string{`node_memory_MemTotal_bytes{supabase_identifier="` + ref + `"} 4.3e+08` + "\n"}}
+	if f, _ := Collect(context.Background(), s, 1); s.n != 1 || f.Projects[0].Metrics.SwapInPerSecond != nil {
+		t.Errorf("%d scrapes; want 1 when the first had no swap counter", s.n)
 	}
 }

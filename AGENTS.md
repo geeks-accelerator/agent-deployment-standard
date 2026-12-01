@@ -2,7 +2,7 @@
 
 This repo publishes the Agent Deployment Standard (`STANDARD.md`) and its scorecard, the `deployment-audit` CLI. The scorecard reads a fleet's deployments, scores them against the standard, saves the results over time, and writes text, JSON, Markdown and HTML reports. It's modeled on [agent-and-search-readiness](https://github.com/geeks-accelerator/agent-and-search-readiness).
 
-**Status:** v0.14, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
+**Status:** v0.15, pre-release and private. Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Layout
 

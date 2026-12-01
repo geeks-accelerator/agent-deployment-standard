@@ -125,11 +125,12 @@ func (c *checker) railway() {
 }
 
 // ConfigCutoff is the day Railway stops reading railway.json and railway.toml:
-// "Existing Config as Code files stop being read on 2026-12-01 (hard cutoff)".
-// https://docs.railway.com/infrastructure-as-code
+// "Existing Config as Code files stop being read on 2027-01-01 (hard cutoff)".
+// https://docs.railway.com/infrastructure-as-code (read 2026-11-30). Railway's
+// 2026-08-20 changelog had announced 2026-12-01; the docs moved it later.
 // STANDARD.md §14 cites the same page, and a guard test fails once this date
 // has passed until that source has been read again.
-var ConfigCutoff = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+var ConfigCutoff = time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // cutoff says what Railway does with the old config files, in the tense the
 // run's date calls for. After the day, it reports what Railway's docs said
@@ -404,11 +405,6 @@ func (c *checker) service(project, rawProject string, s railway.ServiceInstance,
 			}
 		default:
 			add("RW-L3", Pass, "not stuck", "")
-		}
-		if age > time.Duration(c.v.StaleDays)*24*time.Hour {
-			add("RW-L5", Fail, fmt.Sprintf("last deployed %s, %d days ago", d.CreatedAt.Format("2006-01-02"), int(age.Hours()/24)), "last deployed "+d.CreatedAt.Format("2006-01-02"))
-		} else {
-			add("RW-L5", Pass, "deployed "+d.CreatedAt.Format("2006-01-02"), "")
 		}
 		if u := s.VariablesUpdatedAt; u != nil && u.After(d.CreatedAt) {
 			add("RW-L6", Fail, "variables changed "+u.UTC().Format("2006-01-02 15:04Z")+", after the latest deployment; they apply only after a redeploy", "changed "+u.UTC().Format("2006-01-02 15:04Z"))

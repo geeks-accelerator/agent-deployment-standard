@@ -200,22 +200,36 @@ func (c *checker) dbHealth(project, subject string, p supabase.Project, source s
 		c.add("SB-D4", project, "", subject, st, fmt.Sprintf("the furthest-behind replication slot holds %.0f MB of WAL", lag/(1<<20)), value)
 	}
 
-	// SB-P2: memory fits the compute, judged by swap as Supabase does.
-	if m.MemTotalBytes <= 0 {
-		c.add("SB-P2", project, "", subject, NotChecked, "memory wasn't in the scrape", "")
-	} else {
-		ram := 100 * (1 - m.MemAvailableBytes/m.MemTotalBytes)
+	// SB-P2: memory fits the compute, judged by swap activity: pages read
+	// back from swap, per second, over the minute between two scrapes. That
+	// is what slows a database short of memory. Memory in use, swap in use
+	// and memory commitment are recorded, not judged: Postgres fills memory
+	// with cache, swap can hold parked pages for weeks without harm, and
+	// Linux doesn't enforce the commit limit, so small instances run past it.
+	if m.MemTotalBytes > 0 {
 		swap := 0.0
 		if m.SwapTotalBytes > 0 {
 			swap = 100 * (1 - m.SwapFreeBytes/m.SwapTotalBytes)
 		}
-		measure("memory_used_pct", ram)
+		measure("memory_used_pct", 100*(1-m.MemAvailableBytes/m.MemTotalBytes))
 		measure("swap_used_pct", swap)
-		st := Pass
-		if swap >= float64(c.v.SwapWarnPercent) {
-			st = Warn
+	}
+	if m.SwapInPagesTotal != nil {
+		measure("swap_in_pages_total", *m.SwapInPagesTotal)
+	}
+	if m.CommittedBytes != nil && m.CommitLimitBytes != nil && *m.CommitLimitBytes > 0 {
+		measure("memory_commit_pct", 100**m.CommittedBytes / *m.CommitLimitBytes)
+	}
+	if m.SwapInPerSecond == nil {
+		c.add("SB-P2", project, "", subject, NotChecked, "swap activity wasn't measured: it needs two metrics scrapes a minute apart", "")
+	} else {
+		r, limit := *m.SwapInPerSecond, float64(c.v.SwapInWarnPerSecond)
+		measure("swap_in_per_sec", r)
+		st, value := Pass, fmt.Sprintf("under %d pages/s", c.v.SwapInWarnPerSecond)
+		if r >= limit {
+			st, value = Warn, fmt.Sprintf("%d pages/s or more", c.v.SwapInWarnPerSecond)
 		}
-		c.add("SB-P2", project, "", subject, st, fmt.Sprintf("memory %.0f%% used of %.1f GB, swap %.0f%% used, at the scrape", ram, m.MemTotalBytes/(1<<30), swap), "swap "+band(swap))
+		c.add("SB-P2", project, "", subject, st, fmt.Sprintf("%.1f pages a second read back from swap over %.0f seconds", r, m.SwapInWindowSeconds), value)
 	}
 
 	// SB-P3: connections have headroom.

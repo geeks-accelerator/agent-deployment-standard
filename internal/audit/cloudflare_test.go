@@ -69,7 +69,7 @@ func TestCloudflareRules(t *testing.T) {
 		{"HSTS nowhere", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, f *cloudflare.Fleet) {
 			z.HSTS, f.Probes[0].HSTS = false, false
 		}, "CF-S3", Fail},
-		{"DNSSEC off", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) { z.DNSSEC = "disabled" }, "CF-D1", Fail},
+		{"DNSSEC off", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) { z.DNSSEC = "disabled" }, "CF-D1", Warn},
 		{"development mode", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) { z.DevMode = "on" }, "CF-E1", Fail},
 		{"cache everything", true, func(z *cloudflare.Zone, _ *railway.ServiceInstance, _ *cloudflare.Fleet) {
 			z.CacheRules = []cloudflare.CacheRule{{Expression: "true", Cache: &on, Enabled: true}}

@@ -2,12 +2,12 @@
 
 **A deployment standard your coding agents follow: Railway, GitHub, Cloudflare and Supabase.** It comes with a read-only scorecard, `deployment-audit`, that checks your live deployments against it, tracks findings over time, and writes a report you can open in a browser.
 
-> **Status: pre-release (v0.14).** Railway, GitHub, Cloudflare and Supabase are scored.
+> **Status: pre-release (v0.15).** Railway, GitHub, Cloudflare and Supabase are scored.
 
 ## Quick start
 
 ```
-go install github.com/geeks-accelerator/agent-deployment-standard/cmd/deployment-audit@v0.14.0
+go install github.com/geeks-accelerator/agent-deployment-standard/cmd/deployment-audit@v0.15.0
 deployment-audit --repos-under ~/projects
 ```
 
@@ -30,7 +30,7 @@ Save it to `~/.config/deployment-audit/supabase-token` (`chmod 600`) or set `SUP
 Agent Deployment Standard [version]: production, [n] projects, [n] services  (deployment-audit v[version], [time])
 
 Required ([n])
-  FAIL     RW-C2  [project]/[service]   Railway read /railway.json for the latest deployment; Railway stops reading it on 2026-12-01
+  FAIL     RW-C2  [project]/[service]   Railway read /railway.json for the latest deployment; Railway stops reading it on 2027-01-01
   FAIL     RW-V2  [project]/[db]:/data  the volume at /data (223 MB) has no backup schedule
   FAIL     RW-B3  [project]/[web]       no watch patterns: every push builds and deploys, docs included
   ...
@@ -43,7 +43,7 @@ Work: [n] jobs: [n] cases, [n] settings, [n] repo changes. ([n] findings; [n] ne
 
 To switch a project over, give its coding agent one line:
 
-> Adopt the Agent Deployment Standard in this repo by following https://github.com/geeks-accelerator/agent-deployment-standard/blob/v0.14.0/docs/adopting.md
+> Adopt the Agent Deployment Standard in this repo by following https://github.com/geeks-accelerator/agent-deployment-standard/blob/v0.15.0/docs/adopting.md
 
 ## What it does
 

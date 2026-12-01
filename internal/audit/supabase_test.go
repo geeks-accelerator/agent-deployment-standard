@@ -21,7 +21,9 @@ func sbProject() supabase.Project {
 		Security: &supabase.Lints{}, Performance: &supabase.Lints{},
 		Disk: &supabase.Disk{SizeBytes: 8 << 30, UsedBytes: 1 << 30}, ReadOnly: &no, Compute: &micro, DatabaseBytes: &dbBytes,
 		Metrics: &supabase.Metrics{MemTotalBytes: 1 << 30, MemAvailableBytes: 600 << 20, SwapTotalBytes: 1 << 30, SwapFreeBytes: 900 << 20,
-			Backends: 6, MaxConnections: 60, LongestXactSeconds: 2, WALSizeMB: 96, CommitsTotal: 2e6, BlocksHitTotal: 3.7e7, BlocksReadTotal: 2928}}
+			Backends: 6, MaxConnections: 60, LongestXactSeconds: 2, WALSizeMB: 96, CommitsTotal: 2e6, BlocksHitTotal: 3.7e7, BlocksReadTotal: 2928,
+			CommittedBytes: f64(1e9), CommitLimitBytes: f64(2e9),
+			SwapInPagesTotal: f64(5000), SwapInPerSecond: f64(0.5), SwapInWindowSeconds: 60}}
 }
 
 func f64(v float64) *float64 { return &v }
@@ -145,9 +147,17 @@ func TestSupabaseRules(t *testing.T) {
 		{"a slot keeping up", sbCase{project: func(p *supabase.Project) { p.Metrics.SlotLagBytes = f64(1 << 20) }}, "SB-D4", Pass},
 		{"metrics unread", sbCase{project: func(p *supabase.Project) { p.Metrics = nil }}, "SB-P3", NotChecked},
 		{"metrics unread with the CLI", sbCase{source: "cli", project: func(p *supabase.Project) { p.Metrics = nil }}, "SB-D4", NotChecked},
-		{"memory full but no swap is fine", sbCase{project: func(p *supabase.Project) { p.Metrics.MemAvailableBytes = 10 << 20 }}, "SB-P2", Pass},
-		{"swap 80% warns", sbCase{project: func(p *supabase.Project) { p.Metrics.SwapFreeBytes = 200 << 20 }}, "SB-P2", Warn},
-		{"no swap configured", sbCase{project: func(p *supabase.Project) { p.Metrics.SwapTotalBytes, p.Metrics.SwapFreeBytes = 0, 0 }}, "SB-P2", Pass},
+		{"memory full of cache is fine", sbCase{project: func(p *supabase.Project) { p.Metrics.MemAvailableBytes = 10 << 20 }}, "SB-P2", Pass},
+		{"swap full but idle is fine", sbCase{project: func(p *supabase.Project) { p.Metrics.SwapFreeBytes = 10 << 20 }}, "SB-P2", Pass},
+		{"committed past the limit but not swapping is fine", sbCase{project: func(p *supabase.Project) { p.Metrics.CommittedBytes = f64(2.2e9) }}, "SB-P2", Pass},
+		{"a small instance's light swapping passes", sbCase{project: func(p *supabase.Project) { p.Metrics.SwapInPerSecond = f64(14) }}, "SB-P2", Pass},
+		{"swapping in at the threshold warns", sbCase{project: func(p *supabase.Project) { p.Metrics.SwapInPerSecond = f64(50) }}, "SB-P2", Warn},
+		{"swapping in hard warns", sbCase{project: func(p *supabase.Project) { p.Metrics.SwapInPerSecond = f64(230) }}, "SB-P2", Warn},
+		{"swap activity unmeasured", sbCase{project: func(p *supabase.Project) { p.Metrics.SwapInPerSecond = nil }}, "SB-P2", NotChecked},
+		{"swap activity declined", sbCase{project: func(p *supabase.Project) { p.Metrics.SwapInPerSecond = f64(230) },
+			values: func(v *Values) {
+				v.Declines = []CentralDecline{{ID: "SB-P2", Target: "alpha", Reason: "upsize scheduled"}}
+			}}, "SB-P2", Declined},
 		{"connections 85% warns", sbCase{project: func(p *supabase.Project) { p.Metrics.Backends = 51 }}, "SB-P3", Warn},
 		{"connection limit unread", sbCase{project: func(p *supabase.Project) { p.Metrics.MaxConnections = 0 }}, "SB-P3", NotChecked},
 		{"a transaction open 2 hours", sbCase{project: func(p *supabase.Project) { p.Metrics.LongestXactSeconds = 7200 }}, "SB-P4", Warn},
